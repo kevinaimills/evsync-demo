@@ -7,10 +7,13 @@ let screen = 'menu';
 let colourScheme = 'bold';
 let selectedRoom = null;
 let editingJob = null;
+let requestFloor = 'all';
 let requestConfirmation = null;
 let nurseList = 'rooms';
 let adminUnit = 'Pediatrics';
 let selectedWorker = Domain.USER_WORKER_ID;
+let taskScope = 'mine';
+let selectedAdminWorker = null;
 let selectedTask = null;
 let roomSearch = '';
 let roomUnit = 'all';
@@ -20,9 +23,10 @@ let formError = '';
 let toastTimer;
 let requestsTab='active',reportContext=null,reportReturn=null,reportFormBack='picker',reportHasMenu=false,reportSearch='';
 let reportDraft={description:'',unit:''};
-let selectedReport=null,reportAdminReturn='feedback',feedbackFilter='open',feedbackUnit='all';
+let selectedReport=null,reportAdminReturn='feedback',feedbackFilter='open',feedbackUnit='all',feedbackType='reports';
 let feedbackTimeframe='month';
 let selectedFeedbackSummary=null,assignmentFilter='available',assignmentJobId=null;
+let selectedSummaryGroup=null;
 let estimateJobId=null,pendingStart=null;
 
 const $ = (s) => document.querySelector(s);
@@ -93,14 +97,14 @@ function reportHeaderButton(job=null) {
   return `<button class="report-header-button" data-action="begin-report" ${job?`data-job="${job.id}"`:''} title="Report an issue">${icon('flag',17)}<span>Report</span></button>`;
 }
 function appHeader() {
-  if(role==='menu')return '<header class="app-header"><h1>Choose a demo</h1></header>';
+  if(role==='menu')return screen==='worker-picker'?`<header class="app-header"><div class="header-title"><button class="back-button" data-action="main-menu">${icon('back')} Back</button><h1>EVS Worker Demo</h1></div></header>`:'<header class="app-header"><h1>Choose a demo</h1></header>';
   if(['report-menu','report-picker','report-form'].includes(screen))return `<header class="app-header"><div class="header-title"><button class="back-button" data-action="report-back">${icon('back')} Back</button><h1>Report issue</h1></div></header>`;
   if(role==='admin'){
-    const titles={tasks:'EVS Admin',feedback:'Feedback',settings:'Settings',task:'Room '+currentTask()?.room_id,'assign-worker':'Assign employee','feedback-report':'Issue report','feedback-summary':'Report summary'};
-    const back={task:'tasks','assign-worker':'task','feedback-report':reportAdminReturn,'feedback-summary':'feedback'}[screen];
+    const titles={tasks:'EVS Admin',workers:'Workers','worker-profile':state.workers.find(w=>w.id===selectedAdminWorker)?.name,feedback:'Feedback',settings:'Settings',task:'Room '+currentTask()?.room_id,'assign-worker':'Assign employee','feedback-report':feedbackType==='delays'?'Estimate change':'Issue report','feedback-summary':feedbackType==='delays'?'Delay summary':'Report summary','feedback-group':feedbackType==='delays'?'Source delays':'Source reports'};
+    const back={task:'tasks','worker-profile':'workers','assign-worker':'task','feedback-report':reportAdminReturn,'feedback-summary':'feedback','feedback-group':'feedback-summary'}[screen];
     return `<header class="app-header">${back?`<div class="header-title"><button class="back-button" data-screen="${back}">${icon('back')} Back</button><h1>${titles[screen]}</h1></div>`:`<h1>${titles[screen]||'EVS Admin'}</h1>`}</header>`;
   }
-  if(role==='evs')return `<header class="app-header">${screen==='task'?`<button class="back-button" data-back-tasks>${icon('back')} Back</button><span class="identity-label">${currentWorkerName()}</span>`:`<h1>Tasks</h1><select id="demo-worker" class="demo-worker-select" aria-label="EVS worker demo">${state.workers.map(w=>`<option value="${w.id}" ${w.id===selectedWorker?'selected':''}>${w.name}</option>`).join('')}</select>`}${reportHeaderButton()}</header>`;
+  if(role==='evs')return `<header class="app-header">${screen==='task'?`<button class="back-button" data-back-tasks>${icon('back')} Back</button><span class="identity-label">${currentWorkerName()}</span>`:`<h1>Tasks</h1><select id="task-scope" class="task-scope-select" aria-label="Task floor filter"><option value="mine" ${taskScope==='mine'?'selected':''}>My Floors</option><option value="all" ${taskScope==='all'?'selected':''}>Show All</option></select>`}${reportHeaderButton()}</header>`;
   const title=screen==='edit'?'Edit request':screen==='form'?'Request cleaning':screen==='detail'?(requestConfirmation===jobForRoom(selectedRoom)?.id?'Request sent':`Room ${selectedRoom}`):screen==='requests'?'My requests':'Rooms';
   const back=['form','edit','detail'].includes(screen),report=!['form','edit'].includes(screen);
   return `<header class="app-header ${back?'':'nurse-list-header'}">${back?`<div class="header-title"><button class="back-button" data-screen="${screen==='edit'?'detail':nurseList}">${icon('back')} Back</button><h1>${title}</h1></div>`:`<h1 class="screen-title"><span class="title-mark" aria-hidden="true">${icon(screen==='requests'?'list':'rooms',23)}</span><span>${title}</span></h1>`}${report?reportHeaderButton(screen==='detail'?jobForRoom(selectedRoom):null):''}</header>`;
@@ -173,15 +177,27 @@ function nurseDetail() {
   return `<div class="app-content"><p class="meta-line"><span>${room.unit}</span>${badge(displayStatus)}</p>${job?`<dl class="detail-grid"><dt>Estimated finish</dt><dd class="estimate-value" data-estimate="${job.id}">${estimate(job)}</dd>${availabilityRow(job)}<dt>Worker</dt><dd>${worker?esc(worker.name):'Awaiting assignment'}</dd><dt>Cleaning</dt><dd>${state.classes[job.cleaning_class].label}</dd><dt>Priority</dt><dd>${job.priority==='urgent'?'Urgent':'Routine'}</dd></dl>${requestDetails(job)}<div class="paired-actions"><button class="secondary" data-action="edit-request" data-job="${job.id}">Edit</button><button class="danger-btn" data-action="cancel-request" data-job="${job.id}">Cancel</button></div>`:status==='cleaned'?`<p class="last-cleaned">${cleanedStamp(room.last_cleaned_at)}</p>`:''}</div>${job?nurseReturnFooter():`<div class="app-bottom"><button class="primary full" data-action="new-request" data-room-id="${room.id}">Request cleaning</button></div>`}${nurseNav()}`;
 }
 
+function requestRoomCandidates() {
+  const job=screen==='edit'?state.jobs.find(j=>j.id===editingJob):null;
+  return Domain.sortedRooms(state,state.rooms.filter(r=>r.id===job?.room_id||!jobForRoom(r.id)));
+}
+function requestRoomOptions(rooms,selected) {
+  return `${!selected?`<option value="" disabled selected>${rooms.length?'Select a room':'No rooms available'}</option>`:''}${rooms.map(r=>`<option value="${r.id}" ${r.id===selected?'selected':''}>${r.id} · ${r.unit}</option>`).join('')}`;
+}
+function updateRequestRooms() {
+  const field=$('#request-room');if(!field||screen==='edit')return;
+  const rooms=requestRoomCandidates().filter(r=>requestFloor==='all'||r.floor===requestFloor),selected=rooms.some(r=>r.id===field.value)?field.value:'';
+  field.innerHTML=requestRoomOptions(rooms,selected);field.value=selected;selectedRoom=selected||null;
+}
 function requestForm() {
   const job=screen==='edit'?state.jobs.find(j=>j.id===editingJob):null;
-  const rooms=Domain.sortedRooms(state,state.rooms.filter(r=>r.id===job?.room_id||!jobForRoom(r.id)));
-  if(!rooms.length)return `<div class="app-content"><p>Every room already has an active request.</p></div>${nurseNav()}`;
+  const allRooms=requestRoomCandidates(),rooms=allRooms.filter(r=>requestFloor==='all'||r.floor===requestFloor);
+  if(!allRooms.length)return `<div class="app-content"><p>Every room already has an active request.</p></div>${nurseNav()}`;
   const room=rooms.find(r=>r.id===(job?.room_id||selectedRoom))||rooms[0],priority=job?.priority||'routine',locked=job?.status==='cleaning';
   const choice=job?.availability_mode==='later'?'custom':'now';
   const from=job?.availability_mode==='later'?job.available_from:Math.ceil((Date.now()+30*Domain.MINUTE)/(5*Domain.MINUTE))*5*Domain.MINUTE;
   return `<div class="app-content"><form id="request-form"><div id="form-error" class="form-error" role="alert" ${formError?'':'hidden'}>${esc(formError)}</div>
-    <div class="form-field"><label for="request-room">Which room?</label><select id="request-room" name="room_id" required ${job?'disabled':''}>${rooms.map(r=>`<option value="${r.id}" ${r.id===room.id?'selected':''}>${r.id} · ${r.unit}</option>`).join('')}</select></div>
+    <div class="room-picker-row"><div class="form-field"><label for="request-floor">Floor</label><select id="request-floor" ${job?'disabled':''}><option value="all" ${requestFloor==='all'?'selected':''}>All</option>${[...new Set(state.rooms.map(r=>r.floor))].sort((a,b)=>Number(a)-Number(b)).map(floor=>`<option value="${floor}" ${requestFloor===floor?'selected':''}>${floor}</option>`).join('')}</select></div><div class="form-field"><label for="request-room">Which room?</label><select id="request-room" name="room_id" required ${job?'disabled':''}>${requestRoomOptions(rooms,room?.id||'')}</select></div></div>
     <fieldset id="availability-choice" class="availability-choice" ${locked?'disabled':''}><legend>When will the room be available?</legend><select id="availability-option" name="availability_option" aria-label="When will the room be available?">${[['now','Now'],['15','In 15 minutes'],['30','In 30 minutes'],['45','In 45 minutes'],['60','In 60 minutes'],['custom','Choose date/time…']].map(([value,label])=>`<option value="${value}" ${value===choice?'selected':''}>${label}</option>`).join('')}</select>
       <fieldset id="availability-fields" class="availability-fields" ${choice==='custom'?'':'hidden disabled'}><div class="form-field"><label for="available-from">Available from</label><input id="available-from" name="available_from" type="datetime-local" value="${localInputTime(from)}" min="${localInputTime(Math.min(Date.now(),from))}" required></div></fieldset>${locked?'<p class="supporting-text">Availability is fixed once cleaning starts.</p>':''}</fieldset>
     <fieldset><legend>How much cleaning is required?</legend><div class="choice-grid cleaning-choices">${Object.entries(state.classes).map(([id,c])=>`<label class="choice"><input type="radio" name="cleaning_class" value="${id}" ${id===(job?.cleaning_class||'basic')?'checked':''}><span>${c.label}<small>${state.settings.durations[id]} min</small></span></label>`).join('')}</div></fieldset>
@@ -213,15 +229,18 @@ function applyColourScheme() {
 function mainMenuView() {
   return `<div class="app-content"><div class="demo-options"><button class="demo-option" data-demo="nurse"><span>Nurse Demo</span>${icon('back',20)}</button><button class="demo-option" data-demo="evs"><span>EVS Worker Demo</span>${icon('back',20)}</button><button class="demo-option" data-demo="admin"><span>EVS Admin Demo</span>${icon('back',20)}</button></div><label class="theme-setting" for="bold-colours"><span class="theme-label"><strong>Colour scheme</strong><span id="colour-scheme-name">${colourScheme==='bold'?'Bold':'Original (v0.14)'}</span></span><span class="switch-control"><input id="bold-colours" type="checkbox" role="switch" aria-label="Use bold colours" aria-describedby="colour-scheme-name" ${colourScheme==='bold'?'checked':''}><span aria-hidden="true"></span></span></label></div>`;
 }
+function workerPickerView() {
+  return `<div class="app-content"><h2 class="worker-picker-question">Which EVS worker are you?</h2><div class="demo-options worker-demo-options">${state.workers.map(w=>`<button class="demo-option worker-demo-choice" data-demo-worker="${w.id}"><span>${esc(w.name)} (${esc(w.assigned_floor)})</span></button>`).join('')}</div></div>`;
+}
 function taskSummary(job,includePPE=false,admin=false) {
   const room=roomFor(job);
   return `<span class="task-title-row"><strong>Room ${room.id}</strong>${badge(job.status)}</span><span class="task-meta">${room.unit} · ${state.classes[job.cleaning_class].label}</span>${scheduledLabel(job)}${job.priority==='urgent'?'<span class="task-urgency">Urgent</span>':''}${includePPE?`<span class="task-ppe">${job.ppe.length?job.ppe.map(ppeChip).join(''):'<span>No PPE required</span>'}</span>`:''}${admin?`<span class="task-owner">${esc(workerFor(job)?.name||'Unassigned')}</span>`:''}`;
 }
 function evsView() {
-  const tasks=Domain.requestedTasks(state),current=tasks.find(j=>j.status==='cleaning'),pending=tasks.filter(j=>j.status!=='cleaning');
+  const worker=state.workers.find(w=>w.id===selectedWorker),tasks=Domain.requestedTasks(state,selectedWorker,taskScope),current=tasks.find(j=>j.status==='cleaning'),pending=tasks.filter(j=>j.status!=='cleaning');
   const card=j=>`<button class="task-card ${j.priority==='urgent'?'urgent':''}" data-task="${j.id}">${taskSummary(j,true)}</button>`;
   const groups=[['urgent',true,'Urgent · available now'],['urgent',false,'Urgent · available later'],['routine',true,'Available now'],['routine',false,'Available later']];
-  return `<div class="app-content">${assignmentNotice()}${current?`<h2 class="section-label">Cleaning now</h2><div class="task-list current-task">${card(current)}</div>`:''}${groups.map(([priority,ready,title])=>{const list=pending.filter(j=>j.priority===priority&&(j.available_from<=now())===ready);return list.length?`<h2 class="section-label">${title}</h2><div class="task-list">${list.map(card).join('')}</div>`:'';}).join('')}${!tasks.length?'<div class="empty-state"><h2>No requested tasks.</h2></div>':''}</div>`;
+  return `<div class="app-content"><p class="worker-context">${esc(worker.name)} · ${esc(worker.assigned_floor)}</p>${assignmentNotice()}${current?`<h2 class="section-label">Cleaning now</h2><div class="task-list current-task">${card(current)}</div>`:''}${groups.map(([priority,ready,title])=>{const list=pending.filter(j=>j.priority===priority&&(j.available_from<=now())===ready);return list.length?`<h2 class="section-label">${title}</h2><div class="task-list">${list.map(card).join('')}</div>`:'';}).join('')}${!tasks.length?`<div class="empty-state"><h2>${taskScope==='mine'?`No tasks for ${esc(worker.assigned_floor)}.`:'No requested tasks.'}</h2>${taskScope==='mine'?'<p>Choose Show All to see other floors.</p>':''}</div>`:''}</div>`;
 }
 
 function currentTask() {return state.jobs.find(j=>j.id===selectedTask);}
@@ -233,8 +252,16 @@ function evsDetail() {
 }
 
 function adminNav() {
-  const selected=['task','assign-worker'].includes(screen)?'tasks':screen==='feedback-report'?'feedback':screen==='feedback-summary'?'feedback':screen;
-  return `<nav class="app-nav admin-nav" aria-label="EVS admin navigation">${[['tasks','Tasks'],['feedback','Feedback'],['settings','Settings']].map(([id,title])=>`<button data-admin-screen="${id}" class="${id===selected?'selected':''}">${title}</button>`).join('')}</nav>`;
+  const selected=['task','assign-worker'].includes(screen)?'tasks':screen==='worker-profile'?'workers':screen.startsWith('feedback')?'feedback':screen;
+  return `<nav class="app-nav admin-nav" aria-label="EVS admin navigation">${[['tasks','Jobs'],['workers','Workers'],['feedback','Feedback'],['settings','Settings']].map(([id,title])=>`<button data-admin-screen="${id}" class="${id===selected?'selected':''}" ${id===selected?'aria-current="page"':''}>${title}</button>`).join('')}</nav>`;
+}
+
+function adminWorkers() {
+  return `<div class="app-content"><div class="task-list">${state.workers.map(w=>`<button class="employee-card worker-floor-card" data-worker-profile="${w.id}"><span><strong>${esc(w.name)}</strong><small>${esc(w.assigned_floor)}</small></span><span class="employee-action">Change floor</span></button>`).join('')}</div></div>${adminNav()}`;
+}
+function adminWorkerProfile() {
+  const worker=state.workers.find(w=>w.id===selectedAdminWorker);if(!worker)return `<div class="app-content">Worker not found.</div>${adminNav()}`;
+  return `<div class="app-content"><div class="form-field"><label for="worker-floor">Assigned floor</label><select id="worker-floor">${Object.keys(state.settings.floor_instructions).map(floor=>`<option value="${esc(floor)}" ${floor===worker.assigned_floor?'selected':''}>${esc(floor)}</option>`).join('')}</select></div><p class="supporting-text">Changes save automatically. Jobs already assigned stay with this worker.</p></div>${adminNav()}`;
 }
 
 function adminTasks() {
@@ -257,18 +284,18 @@ function updateStartButton() {
 }
 
 function renderPhone() {
-  if(role==='nurse'&&screen==='detail'&&selectedRoom&&!jobForRoom(selectedRoom)){editingJob=null;screen='form';}
+  if(role==='nurse'&&screen==='detail'&&selectedRoom&&!jobForRoom(selectedRoom)){editingJob=null;screen='form';requestFloor=state.rooms.find(r=>r.id===selectedRoom)?.floor||'all';}
   if(['form','edit'].includes(screen)&&role==='nurse'&&$('#request-form'))return;
   const scroll=$('.app-content')?.scrollTop||0;
   const oldJob=$('[data-action="start"]')?.dataset.job;
   const confirmed=$('#ppe-confirmed')?.checked||false;
   let view;
-  if(role==='menu')view=mainMenuView();
+  if(role==='menu')view=screen==='worker-picker'?workerPickerView():mainMenuView();
   else if(screen==='report-menu')view=reportMenu();
   else if(screen==='report-picker')view=reportPicker();
   else if(screen==='report-form')view=reportForm();
   else if(role==='evs')view=screen==='task'?evsDetail():evsView();
-  else if(role==='admin')view=screen==='settings'?adminSettings():screen==='task'?adminDetail():screen==='feedback'?feedbackView():screen==='feedback-report'?feedbackDetail():screen==='assign-worker'?assignmentView():screen==='feedback-summary'?feedbackSummaryView():adminTasks();
+  else if(role==='admin')view=screen==='workers'?adminWorkers():screen==='worker-profile'?adminWorkerProfile():screen==='settings'?adminSettings():screen==='task'?adminDetail():screen==='feedback'?feedbackView():screen==='feedback-report'?feedbackDetail():screen==='assign-worker'?assignmentView():screen==='feedback-summary'?feedbackSummaryView():screen==='feedback-group'?feedbackGroupView():adminTasks();
   else view=['form','edit'].includes(screen)?requestForm():screen==='detail'?nurseDetail():screen==='requests'?nurseRequests():nurseRooms();
   $('#phone-app').innerHTML=appHeader()+view;
   if($('.app-content'))$('.app-content').scrollTop=scroll;
@@ -279,12 +306,13 @@ function renderPhone() {
 }
 function render() {if(!state)return;refreshClock();renderPhone();}
 function enterDemo(mode) {
+  if(mode==='evs'){role='menu';selectedTask=null;navigate('worker-picker');return;}
   role=mode;selectedTask=null;selectedWorker=state.settings.user_worker_id;navigate(mode==='nurse'?'rooms':mode==='menu'?'menu':'tasks');
-  if(mode==='evs')notifyWorker();
 }
 
 function navigate(next) {
   if(role==='admin'&&['summary','activity'].includes(next))next='tasks';
+  if(role==='nurse'&&['form','edit'].includes(next)){const existing=next==='edit'?state.jobs.find(j=>j.id===editingJob):null;requestFloor=state.rooms.find(r=>r.id===(existing?.room_id||selectedRoom))?.floor||'all';}
   screen = next;
   if(next!=='detail')requestConfirmation=null;
   if(role==='nurse'&&['rooms','requests'].includes(next))nurseList=next;
@@ -310,7 +338,7 @@ function textAreaField(id,name,title,value='',{max=600,rows=3,required=false}={}
   return `<div class="form-field"><div class="field-label-row"><label for="${id}">${title}${required?'':' <span class="optional-label">(optional)</span>'}</label><button type="button" class="dictation-button" data-dictate="${id}" title="Use keyboard dictation">${icon('mic',16)} Dictate</button></div><textarea id="${id}" name="${name}" rows="${rows}" maxlength="${max}" ${required?'required':''} placeholder="Type or use your keyboard’s microphone.">${esc(value)}</textarea></div>`;
 }
 const unitOptions=(selected,allLabel='All units')=>`<option value="all">${allLabel}</option>${Object.keys(state.settings.floor_instructions).map(u=>`<option value="${u}" ${selected===u?'selected':''}>${u}</option>`).join('')}`;
-const currentReport=()=>state.reports.find(r=>r.id===selectedReport);
+const currentFeedbackItem=()=>Domain.feedbackItems(state,feedbackType).find(r=>r.id===selectedReport);
 const reportTarget=r=>r.room_id?`Room ${r.room_id}`:r.unit?`${r.unit} · general issue`:'General issue · all units';
 const reportStatus=r=>`<span class="report-status ${r.status}">${({open:'Open',reviewed:'Reviewed',resolved:'Resolved'})[r.status]}</span>`;
 function beginReport(jobId=null) {
@@ -341,20 +369,28 @@ function reportForm() {
   return `<div class="app-content"><div class="report-context"><strong>${r?'Room '+r.id:'General issue'}</strong><span>${r?r.unit:'No room or work order required'}</span>${j?.status==='complete'?`<p class="cleaned-on">${cleanedStamp(j.completed_at)}</p><p class="cleaned-by">Cleaned by ${esc(workerFor(j)?.name||'EVS')}</p>`:j?badge(j.status):''}</div><form id="report-form"><div id="form-error" class="form-error" role="alert" hidden></div>${!r?`<div class="form-field"><label for="report-unit">Which unit? <span class="optional-label">(optional)</span></label><select id="report-unit" name="unit"><option value="">All units / general</option>${Object.keys(state.settings.floor_instructions).map(u=>`<option ${reportDraft.unit===u?'selected':''}>${u}</option>`).join('')}</select></div>`:''}${textAreaField('report-description','description','What is the problem?',reportDraft.description,{max:1200,rows:5,required:true})}</form></div><div class="app-bottom"><button class="primary full" type="submit" form="report-form">Send report</button></div>`;
 }
 
-function feedbackFilters(){return {status:feedbackFilter,unit:feedbackUnit,timeframe:feedbackTimeframe};}
-function displayedReports(){return Domain.filteredReports(state,feedbackFilters());}
+function feedbackFilters(){return {type:feedbackType,status:feedbackFilter,unit:feedbackUnit,timeframe:feedbackTimeframe};}
+function displayedFeedback(){return Domain.filteredFeedback(state,feedbackFilters());}
 function timeframeOptions(value){return Object.entries(Domain.TIMEFRAMES).map(([id,title])=>`<option value="${id}" ${id===value?'selected':''}>${title}</option>`).join('');}
+function estimateDirection(d){return ({extended:'Estimate extended',reduced:'Estimate reduced','open-ended':'Open-ended estimate',revised:'Estimate revised',unchanged:'Estimate unchanged'})[d.direction];}
+function estimateValue(d,which) {
+  const atLeast=which==='before'?d.before_at_least:d.at_least,value=d[which];
+  return d.kind==='remaining'?`${atLeast?'From ':''}${dateTime(value)}`:`${value}${atLeast?'+':''} min`;
+}
+function estimateChangeText(d){return `${d.kind==='remaining'?'Finish':'Cleaning time'}: ${estimateValue(d,'before')} → ${estimateValue(d,'after')}`;}
+function feedbackCard(r,type=feedbackType) {
+  const delays=type==='delays';return `<button class="feedback-card" data-view-${delays?'delay':'report'}="${r.id}"><span class="task-title-row"><strong>${esc(reportTarget(r))}</strong>${reportStatus(r)}</span><small>${dateTime(r.at)} · ${esc(r.reporter_name)}${r.sample?' · Example':''}</small>${delays?`<small class="estimate-change-line">${esc(estimateDirection(r))} · ${esc(estimateChangeText(r))}</small>`:''}<p>${esc(r.description)}</p><span class="category-label">${delays?r.id:state.categories[r.category]+' · '+r.id}</span></button>`;
+}
 function feedbackRows() {
-  const reports=displayedReports();return reports.map(r=>`<button class="feedback-card" data-view-report="${r.id}"><span class="task-title-row"><strong>${esc(reportTarget(r))}</strong>${reportStatus(r)}</span><small>${dateTime(r.at)} · ${esc(r.reporter_name)}${r.sample?' · Example':''}</small><p>${esc(r.description)}</p><span class="category-label">${state.categories[r.category]} · ${r.id}</span></button>`).join('')||'<p class="filter-empty">No matching reports.</p>';
+  return displayedFeedback().map(r=>feedbackCard(r)).join('')||`<p class="filter-empty">No matching ${feedbackType}.</p>`;
 }
 function feedbackView() {
-  const count=displayedReports().length;
-  return `<div class="app-content"><div class="segmented small-segments">${['open','reviewed','resolved','all'].map(id=>`<button data-feedback-filter="${id}" class="${feedbackFilter===id?'selected':''}">${id[0].toUpperCase()+id.slice(1)}</button>`).join('')}</div><div class="filter-pair"><label><span class="visually-hidden">Report unit</span><select id="feedback-unit">${unitOptions(feedbackUnit)}</select></label><label><span class="visually-hidden">Report timeframe</span><select id="feedback-timeframe">${timeframeOptions(feedbackTimeframe)}</select></label></div><button class="primary full summarize-entry" data-action="summarize-feedback" ${count?'':'disabled'}>Summarize displayed reports</button><p class="scope-caption">${count} report${count===1?'':'s'} shown · ${Domain.TIMEFRAMES[feedbackTimeframe]}</p><div id="feedback-list" class="task-list">${feedbackRows()}</div></div>${!state.settings.sample_feedback_loaded?'<div class="app-bottom"><button class="secondary full" data-action="sample-feedback">Load sample feedback</button></div>':''}${adminNav()}`;
+  const count=displayedFeedback().length,delays=feedbackType==='delays',sampleLoaded=delays?state.settings.sample_delays_loaded:state.settings.sample_feedback_loaded;
+  return `<div class="app-content"><div class="feedback-type-tabs" role="group" aria-label="Feedback type">${[['reports','Reports'],['delays','Delays']].map(([type,title])=>`<button data-feedback-type="${type}" aria-pressed="${feedbackType===type}" class="${feedbackType===type?'selected':''}">${title}</button>`).join('')}</div><div class="segmented small-segments">${['open','reviewed','resolved','all'].map(id=>`<button data-feedback-filter="${id}" class="${feedbackFilter===id?'selected':''}">${id[0].toUpperCase()+id.slice(1)}</button>`).join('')}</div><div class="filter-pair"><label><span class="visually-hidden">Feedback unit</span><select id="feedback-unit">${unitOptions(feedbackUnit)}</select></label><label><span class="visually-hidden">Feedback timeframe</span><select id="feedback-timeframe">${timeframeOptions(feedbackTimeframe)}</select></label></div><button class="primary full summarize-entry" data-action="summarize-feedback" ${count?'':'disabled'}>Summarize displayed ${feedbackType}</button><p class="scope-caption">${count} ${delays?`estimate change${count===1?'':'s'}`:`report${count===1?'':'s'}`} shown · ${Domain.TIMEFRAMES[feedbackTimeframe]}</p><div id="feedback-list" class="task-list">${feedbackRows()}</div></div>${!sampleLoaded?`<div class="app-bottom"><button class="secondary full" data-action="${delays?'sample-delays':'sample-feedback'}">Load sample ${delays?'delays':'feedback'}</button></div>`:''}${adminNav()}`;
 }
-
 function feedbackDetail() {
-  const r=currentReport();if(!r)return `<div class="app-content">Report not found.</div>${adminNav()}`;
-  return `<div class="app-content"><p class="meta-line"><strong>${esc(reportTarget(r))}</strong>${reportStatus(r)}</p>${r.sample?'<p class="example-note">Example report for demonstration</p>':''}<dl class="detail-grid"><dt>Reported</dt><dd>${dateTime(r.at)}</dd><dt>Reported by</dt><dd>${esc(r.reporter_name)} (${r.reporter_role==='nurse'?'Nurse':'EVS'})</dd><dt>Topic</dt><dd>${state.categories[r.category]}</dd><dt>Reference</dt><dd>${r.id}${r.job_id?' · '+r.job_id:''}</dd></dl><section class="info-block instructions-note"><h2>What is the problem?</h2><p>${esc(r.description)}</p></section><div class="form-field"><label for="report-status">Review status</label><select id="report-status">${['open','reviewed','resolved'].map(id=>`<option value="${id}" ${r.status===id?'selected':''}>${id[0].toUpperCase()+id.slice(1)}</option>`).join('')}</select></div>${r.job_id?`<button class="secondary full" data-admin-task="${r.job_id}">View work order</button>`:''}</div>${adminNav()}`;
+  const r=currentFeedbackItem(),delays=feedbackType==='delays';if(!r)return `<div class="app-content">Feedback not found.</div>${adminNav()}`;
+  return `<div class="app-content"><p class="meta-line"><strong>${esc(reportTarget(r))}</strong>${reportStatus(r)}</p>${r.sample?`<p class="example-note">Example ${delays?'estimate change':'report'} for demonstration</p>`:''}<dl class="detail-grid"><dt>${delays?'Changed':'Reported'}</dt><dd>${dateTime(r.at)}</dd><dt>${delays?'Changed by':'Reported by'}</dt><dd>${esc(r.reporter_name)} (${r.reporter_role==='nurse'?'Nurse':'EVS'})</dd>${delays?`<dt>Estimate</dt><dd>${r.kind==='remaining'?'During cleaning':'Before starting'}</dd><dt>Previous ${r.kind==='remaining'?'finish':'duration'}</dt><dd>${esc(estimateValue(r,'before'))}</dd><dt>Updated ${r.kind==='remaining'?'finish':'duration'}</dt><dd>${esc(estimateValue(r,'after'))}</dd>${r.kind==='remaining'?`<dt>Minutes remaining</dt><dd>${r.minutes}${r.at_least?'+':''} min</dd>`:''}`:''}${!delays?`<dt>Topic</dt><dd>${state.categories[r.category]}</dd>`:''}<dt>Reference</dt><dd>${r.id}${r.job_id?' · '+r.job_id:''}</dd></dl><section class="info-block instructions-note"><h2>${delays?'Reason for change':'What is the problem?'}</h2><p>${esc(r.description)}</p></section><div class="form-field"><label for="report-status">Review status</label><select id="report-status">${['open','reviewed','resolved'].map(id=>`<option value="${id}" ${r.status===id?'selected':''}>${id[0].toUpperCase()+id.slice(1)}</option>`).join('')}</select></div>${r.job_id?`<button class="secondary full" data-admin-task="${r.job_id}">View work order</button>`:''}</div>${adminNav()}`;
 }
 function assignmentNotice() {
   const notes=Domain.unreadAssignments(state,selectedWorker);if(!notes.length)return '';
@@ -371,20 +407,28 @@ function assignmentView() {
   return `<div class="app-content"><p class="meta-line"><strong>Room ${job.room_id}</strong>${badge(job.status)}</p><div class="segmented employee-filter"><button data-assignment-filter="available" class="${assignmentFilter==='available'?'selected':''}">Available workers</button><button data-assignment-filter="all" class="${assignmentFilter==='all'?'selected':''}">All workers</button></div><div class="task-list">${workers.map(w=>{
     const active=state.jobs.find(j=>j.worker_id===w.id&&j.status==='cleaning'),assigned=state.jobs.filter(j=>j.worker_id===w.id&&j.status==='assigned').length;
     const capable=job.ppe.every(p=>w.ppe.includes(p)),current=job.worker_id===w.id&&job.status==='assigned';
-    return `<button class="employee-card" data-assign-worker="${w.id}" ${!capable||current?'disabled':''}><span><strong>${w.name}</strong><small>${active?'Cleaning Room '+active.room_id:'Available now'}${assigned?' · '+assigned+' assigned':''}</small>${!capable?'<small>Required PPE coverage unavailable</small>':''}</span><span class="employee-action">${current?'Assigned':'Assign'}</span></button>`;
+    return `<button class="employee-card" data-assign-worker="${w.id}" ${!capable||current?'disabled':''}><span><strong>${w.name}</strong><small>${esc(w.assigned_floor)} · ${active?'Cleaning Room '+active.room_id:'Available now'}${assigned?' · '+assigned+' assigned':''}</small>${!capable?'<small>Required PPE coverage unavailable</small>':''}</span><span class="employee-action">${current?'Assigned':'Assign'}</span></button>`;
   }).join('')||'<p class="filter-empty">Every employee is currently cleaning. Choose All workers to assign a queued task.</p>'}</div></div>${adminNav()}`;
 }
 const currentFeedbackSummary=()=>state.feedback_summaries.find(s=>s.id===selectedFeedbackSummary);
-function sourceReportLinks(ids) {
-  return ids.map(id=>{const r=state.reports.find(v=>v.id===id);return `<button class="source-link" data-view-report="${id}">${id} · ${r.sample?'Example · ':''}${esc(reportTarget(r))} · ${dateTime(r.at)}</button>`;}).join('');
+function summaryReviewCounts(items) {
+  return ['open','reviewed','resolved'].map(status=>{const count=items.filter(r=>r.status===status).length;return count?`${count} ${status}`:'';}).filter(Boolean).join(' · ');
 }
 function feedbackSummaryView() {
-  const summary=currentFeedbackSummary();if(!summary)return `<div class="app-content">Summarize reports from Feedback first.</div>${adminNav()}`;
-  return `<div class="app-content"><p class="meta-line"><strong>${summary.report_ids.length} displayed report${summary.report_ids.length===1?'':'s'}</strong></p><p class="scope-caption">${Domain.TIMEFRAMES[summary.filters.timeframe]} · ${summary.filters.unit==='all'?'All units':summary.filters.unit} · ${summary.filters.status==='all'?'All statuses':summary.filters.status[0].toUpperCase()+summary.filters.status.slice(1)}</p><p class="supporting-text simulation-note">(Simulated; no AI model currently connected)</p><section class="report-summary-text" aria-label="Summary of displayed reports">${summary.paragraphs.map(text=>`<p>${esc(text)}</p>`).join('')}</section><details class="summary-sources"><summary>View source reports (${summary.report_ids.length})</summary>${sourceReportLinks(summary.report_ids)}</details></div>${adminNav()}`;
+  const summary=currentFeedbackSummary();if(!summary)return `<div class="app-content">Summarize feedback first.</div>${adminNav()}`;
+  const count=summary.item_ids.length,delays=summary.type==='delays';
+  return `<div class="app-content"><p class="meta-line"><strong>${count} displayed ${delays?`estimate change${count===1?'':'s'}`:`report${count===1?'':'s'}`}</strong></p><p class="scope-caption">${Domain.TIMEFRAMES[summary.filters.timeframe]} · ${summary.filters.unit==='all'?'All units':summary.filters.unit} · ${summary.filters.status==='all'?'All statuses':summary.filters.status[0].toUpperCase()+summary.filters.status.slice(1)}</p><p class="supporting-text simulation-note">(Simulated; no AI model currently connected)</p><section class="report-summary-text summary-group-list" aria-label="Summary of displayed ${summary.type}">${summary.paragraphs.map((text,index)=>{
+    const items=Domain.summaryGroupItems(state,summary.id,index);return `<button class="summary-group-card" data-summary-group="${index}"><span class="summary-group-text">${esc(text)}</span><span class="summary-group-meta">${summaryReviewCounts(items)}</span><span class="summary-group-action">View ${items.length} ${delays?'delay':`report`}${items.length===1?'':'s'}</span></button>`;
+  }).join('')}</section></div>${adminNav()}`;
+}
+function feedbackGroupView() {
+  const summary=currentFeedbackSummary();if(!summary||!Number.isInteger(selectedSummaryGroup)||!summary.groups[selectedSummaryGroup])return `<div class="app-content">Summary group not found.</div>${adminNav()}`;
+  const items=Domain.summaryGroupItems(state,summary.id,selectedSummaryGroup),delays=summary.type==='delays';
+  return `<div class="app-content"><p class="summary-group-context">${esc(summary.paragraphs[selectedSummaryGroup])}</p><p class="scope-caption">${items.length} source ${delays?'delay':'report'}${items.length===1?'':'s'} · ${summaryReviewCounts(items)}</p><div class="task-list">${items.map(r=>`<article class="summary-source-card">${feedbackCard(r,summary.type)}<div class="summary-source-review"><label for="summary-status-${r.id}">Review status</label><select id="summary-status-${r.id}" data-summary-status="${r.id}">${['open','reviewed','resolved'].map(status=>`<option value="${status}" ${r.status===status?'selected':''}>${status[0].toUpperCase()+status.slice(1)}</option>`).join('')}</select></div></article>`).join('')}</div></div><div class="app-bottom"><div class="paired-actions summary-review-actions"><button class="secondary" data-action="review-summary-group" data-status="reviewed" ${items.some(r=>r.status==='open')?'':'disabled'}>Mark all reviewed</button><button class="primary" data-action="review-summary-group" data-status="resolved" ${items.some(r=>r.status!=='resolved')?'':'disabled'}>Resolve all</button></div></div>${adminNav()}`;
 }
 async function summarizeDisplayedReports() {
-  if(await mutate('summarize-feedback',{filters:feedbackFilters()},'Displayed reports summarized')){
-    selectedFeedbackSummary=state.feedback_summaries.at(-1).id;navigate('feedback-summary');
+  if(await mutate('summarize-feedback',{filters:feedbackFilters()},feedbackType==='delays'?'Displayed delays summarized':'Displayed reports summarized')){
+    selectedFeedbackSummary=state.feedback_summaries.at(-1).id;selectedSummaryGroup=null;navigate('feedback-summary');
   }
 }
 
@@ -392,7 +436,7 @@ function openEstimate(jobId) {
   const j=state.jobs.find(j=>j.id===jobId);estimateJobId=j.id;
   const remaining=j.status==='cleaning',minutes=remaining?Math.max(1,Math.ceil((j.forecast_finish-now())/Domain.MINUTE)):Domain.expectedMinutes(j);
   const atLeast=remaining?j.forecast_at_least:j.expected_at_least,selected=atLeast||minutes>=60?'60+':String(Math.max(10,Math.ceil(minutes/10)*10));
-  showModal(`<h2 id="modal-title">${remaining?'How many minutes remain?':'How long will cleaning take?'}</h2><form id="estimate-form"><div class="form-field"><label for="estimate-minutes">Minutes</label><select id="estimate-minutes" name="minutes" class="estimate-picker" size="4" required>${['10','20','30','40','50','60+'].map(v=>`<option value="${v}" ${v===selected?'selected':''}>${v} minutes</option>`).join('')}</select></div>${textAreaField('estimate-reason','reason','Why is the estimate changing?','',{max:600})}<button class="primary full" type="submit">Update estimate</button></form>`);
+  showModal(`<h2 id="modal-title">${remaining?'How many minutes remain?':'How long will cleaning take?'}</h2><form id="estimate-form"><div id="form-error" class="form-error" role="alert" hidden></div><div class="form-field"><label for="estimate-minutes">Minutes</label><select id="estimate-minutes" name="minutes" class="estimate-picker" size="4" required>${['10','20','30','40','50','60+'].map(v=>`<option value="${v}" ${v===selected?'selected':''}>${v} minutes</option>`).join('')}</select></div>${textAreaField('estimate-reason','reason','Why is the estimate changing?','',{max:600,required:true})}<button class="primary full" type="submit">Update estimate</button></form>`);
 }
 function handoffChoices() {
   const previous=state.jobs.find(j=>j.id===pendingStart?.previous_job_id);if(!previous)return;
@@ -406,23 +450,31 @@ document.addEventListener('click',async(e)=>{
   const el=e.target.closest('button');if(!el||busy||el.disabled)return;
   if(el.dataset.dictate){$('#'+el.dataset.dictate)?.focus();toast('Use the microphone on your device’s keyboard to dictate, or type here.');return;}
   if(el.dataset.demo){closeModal();enterDemo(el.dataset.demo);return;}
+  if(el.dataset.demoWorker&&role==='menu'&&screen==='worker-picker'){
+    if(await mutate('select-worker',{worker_id:el.dataset.demoWorker},'')){selectedWorker=state.settings.user_worker_id;selectedTask=null;taskScope='mine';role='evs';navigate('tasks');notifyWorker();}return;
+  }
   if(el.dataset.action==='main-menu'){closeModal();enterDemo('menu');return;}
   if(el.dataset.filter){statusFilter=el.dataset.filter;renderRoomList();return;}
   if(el.dataset.requestTab){requestsTab=el.dataset.requestTab;if(requestsTab==='completed')await mutate('seen-completions',{},'');render();return;}
   if(el.dataset.screen){if(role==='nurse'&&el.dataset.screen==='requests'&&requestsTab==='completed')await mutate('seen-completions',{},'');navigate(el.dataset.screen);return;}
   if(el.dataset.adminScreen){navigate(el.dataset.adminScreen);return;}
+  if(el.dataset.workerProfile&&role==='admin'){selectedAdminWorker=el.dataset.workerProfile;navigate('worker-profile');return;}
+  if(el.dataset.feedbackType){feedbackType=el.dataset.feedbackType;renderPhone();return;}
   if(el.dataset.feedbackFilter){feedbackFilter=el.dataset.feedbackFilter;renderPhone();return;}
   if(el.hasAttribute('data-back-tasks')){selectedTask=null;navigate('tasks');return;}
   if(el.dataset.room){selectedRoom=el.dataset.room;editingJob=null;navigate(jobForRoom(selectedRoom)?'detail':'form');return;}
   if(el.dataset.task||el.dataset.adminTask){selectedTask=el.dataset.task||el.dataset.adminTask;if(role==='evs')await mutate('seen-assignments',{job_id:selectedTask},'');navigate('task');return;}
   if(el.dataset.reportTask||el.dataset.reportRoom){const j=el.dataset.reportTask?state.jobs.find(j=>j.id===el.dataset.reportTask):null;reportContext={job_id:j?.id||null,room_id:j?.room_id||el.dataset.reportRoom};reportFormBack='picker';navigate('report-form');return;}
-  if(el.dataset.viewReport){reportAdminReturn=screen==='feedback-summary'?screen:'feedback';selectedReport=el.dataset.viewReport;navigate('feedback-report');return;}
+  if(el.dataset.summaryGroup!==undefined&&role==='admin'&&screen==='feedback-summary'){
+    const summary=currentFeedbackSummary(),index=Number(el.dataset.summaryGroup);if(summary&&Number.isInteger(index)&&summary.groups[index]){selectedSummaryGroup=index;feedbackType=summary.type;navigate('feedback-group');}return;
+  }
+  if(el.dataset.viewReport||el.dataset.viewDelay){reportAdminReturn=['feedback-summary','feedback-group'].includes(screen)?screen:'feedback';feedbackType=el.dataset.viewDelay?'delays':'reports';selectedReport=el.dataset.viewDelay||el.dataset.viewReport;navigate('feedback-report');return;}
   const action=el.dataset.action,id=el.dataset.job;
   if(action==='begin-report'){beginReport(id);return;}
   if(action==='report-specific'){navigate('report-picker');return;}
   if(action==='report-general'){reportContext={job_id:null,room_id:null};reportFormBack=screen==='report-menu'?'menu':'picker';navigate('report-form');return;}
   if(action==='report-back'){if(screen==='report-form')navigate(reportFormBack==='menu'?'report-menu':'report-picker');else if(screen==='report-picker'&&reportHasMenu)navigate('report-menu');else returnFromReport();return;}
-  if(action==='new-request'){editingJob=null;selectedRoom=el.dataset.roomId||selectedRoom;navigate('form');}
+  if(action==='new-request'){editingJob=null;selectedRoom=el.dataset.roomId||null;navigate('form');}
   if(action==='edit-request'){editingJob=id;selectedRoom=state.jobs.find(j=>j.id===id).room_id;navigate('edit');}
   if(action==='release-job'&&await mutate('release',{job_id:id},'Job returned to requested tasks'))render();
   if(action==='choose-employee'){assignmentJobId=id;assignmentFilter='available';navigate('assign-worker');}
@@ -445,13 +497,19 @@ document.addEventListener('click',async(e)=>{
   if(action==='handoff-unfinished')handoffForm('release');
   if(action==='handoff-back')handoffChoices();
   if(action==='handoff-still'){const previous=pendingStart.previous_job_id;closeModal();selectedTask=previous;navigate('task');}
+  if(action==='sample-delays'&&await mutate('sample-delays',{},'Example delays loaded'))render();
   if(action==='sample-feedback'&&await mutate('sample-feedback',{},'Example reports loaded'))render();
   if(action==='summarize-feedback')await summarizeDisplayedReports();
+  if(action==='review-summary-group'&&role==='admin'&&screen==='feedback-group'){
+    const summary=currentFeedbackSummary();if(summary&&await mutate('review-summary-group',{summary_id:summary.id,group_index:selectedSummaryGroup,status:el.dataset.status},`${summary.type==='delays'?'Delays':'Reports'} marked ${el.dataset.status}`))renderPhone();
+  }
 
 });
 document.addEventListener('change',async(e)=>{
   const el=e.target;
   if(el.id==='bold-colours'){colourScheme=el.checked?'bold':'original';applyColourScheme();return;}
+  if(el.id==='request-floor'&&screen==='form'){requestFloor=el.value;updateRequestRooms();}
+  if(el.id==='request-room')selectedRoom=el.value||null;
   if(el.id==='unit-filter'){roomUnit=el.value;renderRoomList();}
   if(el.id==='ppe-confirmed')updateStartButton();
   if(el.id==='availability-option'){updateAvailabilityFields();if(el.value==='custom')ensureAvailabilityVisible();}
@@ -460,8 +518,17 @@ document.addEventListener('change',async(e)=>{
   if(el.id==='report-unit')reportDraft.unit=el.value;
   if(el.id==='feedback-unit'){feedbackUnit=el.value;renderPhone();}
   if(el.id==='feedback-timeframe'){feedbackTimeframe=el.value;renderPhone();}
-  if(el.id==='report-status'&&await mutate('report-status',{report_id:selectedReport,status:el.value},'Report updated'))render();
-  if(el.id==='demo-worker'&&await mutate('select-worker',{worker_id:el.value},'')){selectedWorker=state.settings.user_worker_id;selectedTask=null;navigate('tasks');notifyWorker();}
+  if(el.id==='report-status'){const delays=feedbackType==='delays';if(await mutate(delays?'delay-status':'report-status',{[delays?'delay_id':'report_id']:selectedReport,status:el.value},delays?'Estimate change reviewed':'Report updated'))render();}
+  if(el.dataset.summaryStatus&&role==='admin'&&screen==='feedback-group'){
+    const summary=currentFeedbackSummary(),id=el.dataset.summaryStatus;
+    if(summary&&Domain.summaryGroupItems(state,summary.id,selectedSummaryGroup).some(r=>r.id===id)){
+      const delays=summary.type==='delays';if(await mutate(delays?'delay-status':'report-status',{[delays?'delay_id':'report_id']:id,status:el.value},`${delays?'Estimate change':'Report'} marked ${el.value}`)){renderPhone();$('#summary-status-'+id)?.focus();}
+    }
+  }
+  if(el.id==='task-scope'&&role==='evs'&&screen==='tasks'){taskScope=el.value;renderPhone();$('#task-scope')?.focus();}
+  if(el.id==='worker-floor'&&role==='admin'&&screen==='worker-profile'){
+    if(!await mutate('worker-floor',{worker_id:selectedAdminWorker,floor:el.value},'Floor assignment saved'))el.value=state.workers.find(w=>w.id===selectedAdminWorker)?.assigned_floor||'';
+  }
   if(['finish-now','finish-earlier'].includes(el.id)){const earlier=el.id==='finish-earlier'&&el.checked;$('#handoff-time').hidden=!earlier;$('#completion-time').disabled=!earlier;}
 });
 document.addEventListener('input',e=>{

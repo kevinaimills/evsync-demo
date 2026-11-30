@@ -1,4 +1,4 @@
-# EVSync v0.18
+# EVSync v0.22
 
 A static classroom prototype with Nurse, EVS Worker, and EVS Admin demos. It runs in a browser, including on a phone. No application server, database, account, package installation, or build step is needed.
 
@@ -26,21 +26,23 @@ One request is included: **Room 2150, Pediatrics**, Basic cleaning, available no
 
 > Retain and clean the reusable stethoscope. Do not discard.
 
-The 62 rooms are Cardiology **4100–4120**, Oncology **4121–4140**, and Pediatrics **2150–2170**. Other rooms start with no cleaning history. Lists sort Cleaning, Requested, Cleaned, then rooms with no history. Completed rooms display **Cleaned 05/30/26, 06:14**, using the actual local completion date/time. This records cleaning history, not hospital occupancy or room readiness.
+The 62 rooms are Cardiology **4100–4120**, Oncology **4121–4140**, and Pediatrics **2150–2170**. Pediatrics is on **Floor 2**; Cardiology and Oncology are on **Floor 4**. Other rooms start with no cleaning history. Lists sort Cleaning, pending requests (Requested or Assigned), Cleaned, then rooms with no history. Completed rooms display **Cleaned 05/30/26, 06:14**, using the actual local completion date/time. This records cleaning history, not hospital occupancy or room readiness.
 
 ## Suggested walkthrough
 
 1. Open **EVS Admin Demo**, select Room 2150, and choose **Assign to an employee**. Select EVS worker 3; the app returns to the assignments overview.
-2. Open **EVS Worker Demo**. Use the worker selector at the top to select **EVS worker 3**. Their assignment message and task appear. Open the task to acknowledge the message.
-3. Optionally **Change estimate** using the scrollable ten-minute choices. Confirm PPE/instructions and choose **Start cleaning now**. During cleaning, **Update estimate** asks how many minutes remain.
+2. Open **EVS Worker Demo**. On **Which EVS worker are you?**, choose **EVS worker 3 (Pediatrics)**. Their assignment message and task appear. Open the task to acknowledge the message.
+3. Optionally **Change estimate** using the scrollable ten-minute choices and enter the required reason. Confirm PPE/instructions and choose **Start cleaning now**. During cleaning, **Update estimate** asks how many minutes remain and again requires an explanation.
 4. Mark it done. **Nurse Demo** shows the dated completion. Its gentle red **Report an issue** button opens a report for that exact job, showing the cleaning time and worker. Enter **What is the problem?** and send.
-5. Open **Admin → Feedback**. Filter by status, unit, and timeframe, then choose **Summarize displayed reports**. **Load sample feedback** adds clearly labelled examples for demonstrating this flow.
-6. Read the simulated narrative summary and inspect any source reports. The summary describes the selected reports and does not offer instruction updates.
-7. Open **Admin → Settings → Default floor instructions** to edit unit instructions manually. Admin navigation is **Tasks / Feedback / Settings**.
+5. Open **Admin → Feedback**. Choose **Reports** for manually reported issues or **Delays** for estimate changes and their explanations. Both have the same review, filter and summary flow. **Load sample feedback** and **Load sample delays** add separately labelled examples.
+6. Select a summary group to see its source reports or delays. Open a source for full details, change its review status beside the source card, or use **Mark all reviewed / Resolve all** for the group. Back returns through the group to the summary.
+7. Open **Admin → Settings → Default floor instructions** to edit unit instructions manually. Admin navigation is **Jobs / Workers / Feedback / Settings**.
 
 ## Nurse requests and reports
 
 A room without active work opens directly in the request form. Sending a new request opens a dedicated confirmation with a large checkmark and **Job requested!** heading. A compact receipt shows the room, availability, cleaning level and PPE. An estimated finish and assigned employee appear only when known. Long additional instructions are expandable. **Edit / Cancel** remain secondary actions; the full-width green **Go back to main menu** button stays visible beneath the scrollable content and returns to the same Nurse list as the header Back button. Editing an existing request does not repeat the new-request confirmation. Choose **Basic (20 min)** or **Extra (30 min)**; PPE is optional. Additional instructions are appended to the unit's floor instructions shown to EVS.
+
+The **Floor** filter sits beside **Which room?** in one row. Choose **All**, **2**, or **4** to narrow the room dropdown. Opening a specific room preselects its floor. A new request from the main button starts with all floors. Filtering preserves the rest of the draft; if the current room is outside the chosen floor, an explicit room selection is required. Rooms with active requests are excluded. Empty floors show **No rooms available**. Editing an existing job locks both location controls.
 
 Availability choices are **Now**, **In 15 / 30 / 45 / 60 minutes**, and **Choose date/time…**. Relative choices are calculated at submission. Editing preserves the stored absolute time, including seconds. There is no end time or expiry. A custom field scrolls into view only when necessary and keeps the availability selector visible.
 
@@ -50,7 +52,22 @@ The general **Report** entry point has two buttons: **Report a general issue** a
 
 ## Worker assignments and estimates
 
-Workers are named **EVS worker 1–4**. The worker selector switches the simulated employee within the same session. Shared requested work and that employee's assignments are visible; another employee's assignments are hidden. The current cleaning is pinned first. Waiting work is urgent first, with available work before future work within each priority, then availability time and request age.
+Selecting **EVS Worker Demo** opens **Which EVS worker are you?**, with a Back button and four worker choices showing their currently assigned floor. Choosing a worker opens their tasks with **My Floors** selected. To change identity, use **Demo mode: main menu** and enter the worker demo again. Choosing a worker does not reset requests or cleaning in progress.
+
+The task header now has **My Floors / Show All** instead of an employee selector. **My Floors** shows unassigned work for that worker's assigned clinical floor. **Show All** shows unassigned work across Cardiology, Oncology, and Pediatrics. Both scopes always include jobs assigned directly to that employee and their current cleaning, even outside their assigned floor. Another employee's assigned work remains hidden. The current cleaning is pinned first. Waiting work is urgent first, with available work before future work within each priority, then availability time and request age. Changing the filter does not change employee identity or any job.
+
+**Admin → Workers** lists all employees and their assigned clinical floor. Select an employee and choose an **Assigned floor** from the dropdown. Changes save immediately and are recorded in the local event log. The updated floor appears in the worker chooser and controls **My Floors**. Existing job assignments and cleaning in progress stay with their current worker. Floor coverage is stored separately from the worker's location used in travel estimates, so starting a cross-floor job does not change coverage.
+
+Default coverage:
+
+| Worker | Assigned clinical floor |
+| --- | --- |
+| EVS worker 1 | Cardiology |
+| EVS worker 2 | Cardiology |
+| EVS worker 3 | Pediatrics |
+| EVS worker 4 | Oncology |
+
+These are the named clinical floors from the demo, rather than the numbered physical-floor filter in the Nurse request form. Each worker has one assigned floor; multiple workers can cover the same floor. Floor assignments, like other demo state, reset on refresh.
 
 Job badges read **Requested** while unassigned, **Assigned** after allocation to an employee, and **Cleaning** after the worker starts. The labels are consistent in room lists, task cards, job details, and reports. Assigned work still uses the same **Start cleaning now** action and PPE/instructions confirmation.
 
@@ -62,19 +79,29 @@ Assignments create a recipient-specific in-app message. Opening the assigned tas
 
 There is one initial action: **Start cleaning now**, gated by availability and PPE/instructions confirmation. Afterwards, **Cancel / Mark as done** stay side by side. Cancel releases the same request without recording a completion; Mark as done records actual completion.
 
-Estimate choices are **10 / 20 / 30 / 40 / 50 / 60+ minutes** in a scrollable selector. Before starting, this changes the expected duration without claiming the job. During cleaning, it changes the remaining-time forecast. Explanations are optional. **60+** is a lower bound and appears as a finish time **From …**; it never produces an overdue warning and is excluded from exact forecast-error metrics. Precise estimates can become overdue; time passing never marks work complete.
+Estimate choices are **10 / 20 / 30 / 40 / 50 / 60+ minutes** in a scrollable selector. Before starting, this changes the expected duration without claiming the job. During cleaning, it changes the remaining-time forecast. An explanation is mandatory for every change, both before and during cleaning. Blank or whitespace-only reasons are rejected without changing the estimate. Typing and keyboard dictation are supported. Each update keeps its reason, author, timestamp, room/job linkage, prior value, revised value and lower-bound flags in estimate history, audit events and the Delays feedback list. **60+** is a lower bound and appears as a finish time **From …**; it never produces an overdue warning and is excluded from exact forecast-error metrics. Precise estimates can become overdue; time passing never marks work complete.
 
 If a worker tries to start another room while cleaning, they must confirm whether the previous task was finished, is still being cleaned, or could not be finished. Completion can be backdated between its start and now; the actual finish and entry time are retained. Unfinished work requires an explanation, creates a report, and returns to the queue. These changes commit together only if the next task can start.
 
-## Feedback summaries
+## Feedback: Reports and Delays
 
-Feedback filters are **Open / Reviewed / Resolved / All**, unit, and **Today / This week / This month / This year / All time**. General reports are included in each unit filter. The default timeframe is **This month**. Calendar boundaries use the device's local time, with weeks starting Monday.
+**Admin → Feedback** starts with **Reports / Delays** at the top. Reports contains ad-hoc Nurse and EVS issues. Delays contains every worker estimate revision and its required reason. Revisions that shorten estimates or use 60+ minutes are retained and clearly labelled; they are not falsely described as exact delays.
 
-**Summarize displayed reports** uses exactly the displayed status/unit/timeframe filters. The summary starts with **(Simulated; no AI model currently connected)**, then describes the actual selected issues. Sample feedback produces narratives about stethoscope handling, missed cleaning under a bed, supply shortages, and older availability issues when included. Custom reports are grouped by topic with excerpts of their actual wording; unknown issues are not replaced with invented claims.
+Both types use **Open / Reviewed / Resolved / All**, unit, and **Today / This week / This month / This year / All time** filters. Filters carry across the two tabs so the same period and unit can be compared. General reports are included in each unit filter. The default timeframe is **This month**. Calendar boundaries use local device time, with weeks starting Monday.
 
-**View source reports** lets the Admin inspect the evidence and return to the summary. Summarizing never changes instructions or report status. The instruction-update workflow has been removed from the app; instructions remain manually editable under **Settings → Default floor instructions** and prominent on EVS tasks. Historical completed work retains the instructions and PPE confirmed at cleaning start.
+Open an item to inspect its author, timestamp, reason or description, reference and optional linked work order. Delay details show the free-form explanation directly, along with the previous and revised estimate, whether it was before starting or during cleaning, and the new remaining minutes when applicable. Review status is independent of the job and of the other feedback type. It does not alter the original explanation or forecast history.
 
-**Load sample feedback** is optional and loads labelled examples once per session. It does not create cleaning work or affect Performance metrics.
+**Summarize displayed reports** and **Summarize displayed delays** use exactly the active type/status/unit/timeframe filters. The summary starts with **(Simulated; no AI model currently connected)** and describes only those sources. Report summaries group the selected issues. Delay summaries explain the causes in plain language, grouped by unit and similar explanations. Known sample explanations use readable narrative sentences. Custom free-form explanations remain quoted in the worker's own words. Summary text does not expose inferred categories such as “other reasons” or repeat numeric counts of estimate changes. Individual records retain the exact before/after values and direction of the change. Each summary group is a large clickable card with its current review counts and a **View reports / View delays** entry point.
+
+Opening a group shows exactly the reports or delays used to generate that group, with the original summary text above them. Each source card opens its full details, and a separate **Review status** dropdown lets Admin mark that individual source Open, Reviewed, or Resolved without leaving the source list. Back from details returns to the group, then Back returns to the summary. Feedback remains selected in Admin navigation throughout.
+
+**Mark all reviewed** marks the group's open sources Reviewed and leaves resolved sources resolved. **Resolve all** resolves every source in the group that is not already resolved. Buttons disable when there is nothing left to change. These operations are logged and affect only that group and feedback type. They do not alter cleaning jobs, explanations, estimates, or floor instructions.
+
+Summary text and source membership stay fixed at generation time. Sources remain accessible in the summary after review, even when they no longer match the original Open filter, and new matching reports are not silently added. Review badges and counts update immediately. Returning to Feedback reapplies its selected filters to the current statuses.
+
+Summarizing never changes instructions, jobs or review status. Instructions remain manually editable under **Settings → Default floor instructions** and prominent on EVS tasks. Historical completed work retains the instructions and PPE confirmed at cleaning start.
+
+**Load sample feedback** and **Load sample delays** independently load labelled examples once per session. Sample delays now include ten examples across all three clinical floors: repeated supply and room-access problems, extra cleaning and reusable-equipment work, changes before starting and during cleaning, and a 60+ minute estimate. An older example from 45 days ago demonstrates timeframe filtering. They do not create jobs, alter live estimates, or invent cleaning completions. Delay feedback is kept separately from quality reports so it does not inflate report-rate metrics. All feedback, including estimate-change reasons, remains session-only and resets on refresh.
 
 ## Dictation
 
@@ -82,7 +109,7 @@ Every writing field has **Dictate**: reports, additional instructions, floor ins
 
 ## Admin navigation and visual cues
 
-Admin navigation is **Tasks / Feedback / Settings**. The Summary / Performance section and its activity-log and sample-performance controls are omitted from this version. Feedback still has **Summarize displayed reports** and source-report review.
+Admin navigation is **Jobs / Workers / Feedback / Settings**. The Summary / Performance section and its activity-log and sample-performance controls are omitted from this version. Feedback retains separate Reports and Delays tabs with filtered summaries and source review.
 
 **Original (v0.14)** uses the restrained base palette with current status and PPE updates: green actions, pale blue notifications, amber requested work and precautions, and soft red urgency accents.
 
@@ -96,7 +123,7 @@ The original stylesheet is retained; the bold overrides are isolated in **bold.c
 
 Hosting remains static. Follow **GITHUB_PAGES.md**. Upload the folder's contents with `index.html` at repository root. All app paths are relative and `.nojekyll` is included. Updating the hosted files needs no server on your computer.
 
-- `domain.js`: state, assignments, reports, summaries, metrics, timestamps, validation, and atomic actions.
+- `domain.js`: state, floor metadata, assignments, reports, estimate-change feedback, summaries, metrics, validation, and atomic actions.
 - `app.js`: three role interfaces and local interactions.
 - `index.html` / `style.css`: responsive phone app, v0.14 base colours, dialogs, persistent main menu, and the comparison control.
 - `bold.css`: the optional, scoped bold palette.
@@ -109,4 +136,4 @@ With Node 18+:
 node --test tests/*.test.cjs
 ```
 
-All **158 checks pass**. Frontend checks use a small DOM adapter and viewport geometry fixtures, not a rendered browser. The bold palette's text/background pairs, including the lighter header and its controls, were checked for contrast. A byte comparison also confirmed the v0.14 base stylesheet is preserved. Visual verification was unavailable because the managed preview service was unavailable.
+All **199 checks pass**. Frontend checks use a small DOM adapter and viewport geometry fixtures, not a rendered browser. The bold palette's text/background pairs, including the lighter header and its controls, were checked for contrast. A byte comparison also confirmed the v0.14 base stylesheet is preserved. Visual verification was unavailable because the managed preview service was unavailable.

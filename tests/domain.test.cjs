@@ -8,6 +8,39 @@ const request=(s=fresh(),extra={},at=s.settings.now)=>cmd(s,'request',{room_id:'
 const start=(s,id='J001',at=s.settings.now)=>cmd(s,'start',{job_id:id,ppe_confirmed:true},at);
 const finish=(s,id='J001',at=s.settings.now)=>cmd(s,'complete',{job_id:id,checks_confirmed:true},at);
 
+test('every demo worker starts with one clinical floor and Cardiology has two workers',()=>{
+ const s=fresh();assert.deepEqual(s.workers.map(w=>[w.id,w.assigned_floor]),[['maya','Cardiology'],['sam','Cardiology'],['jordan','Pediatrics'],['avery','Oncology']]);
+ assert.deepEqual(s.workers.reduce((counts,w)=>(counts[w.assigned_floor]=(counts[w.assigned_floor]||0)+1,counts),{}),{Cardiology:2,Pediatrics:1,Oncology:1});
+});
+test('Admin floor changes are validated, logged and independent of worker location',()=>{
+ let s=fresh(),before=JSON.stringify(s);s=cmd(s,'worker-floor',{worker_id:'maya',floor:'Pediatrics'},T+M);
+ const worker=s.workers.find(w=>w.id==='maya');assert.equal(worker.assigned_floor,'Pediatrics');assert.equal(worker.unit,'Cardiology');
+ const event=s.events.at(-1);assert.equal(event.kind,'worker-floor');assert.equal(event.at,T+M);assert.equal(event.actor,'EVS Admin');assert.equal(event.details.worker_id,'maya');assert.deepEqual(event.changes.assigned_floor,{before:'Cardiology',after:'Pediatrics'});
+ assert.equal(JSON.parse(before).workers[0].assigned_floor,'Cardiology');assert.equal(D.exportData(s).workers[0].assigned_floor,'Pediatrics');
+ const saved=JSON.stringify(s);for(const data of[{worker_id:'missing',floor:'Pediatrics'},{worker_id:'maya',floor:'Invalid'},{worker_id:'maya',floor:2}])assert.throws(()=>cmd(s,'worker-floor',data),D.DomainError);
+ assert.equal(JSON.stringify(s),saved);assert.equal(cmd(s,'worker-floor',{worker_id:'maya',floor:'Pediatrics'}).events.length,s.events.length);
+});
+test('My Floors filters shared tasks, retaining own off-floor work and priority ordering',()=>{
+ let s=fresh();for(const data of[{room_id:'4100'},{room_id:'2150',priority:'urgent'},{room_id:'4127'},{room_id:'4101',priority:'urgent'},{room_id:'2151'},{room_id:'4102'}])s=request(s,data);
+ s=cmd(s,'assign',{job_id:'J005',worker_id:'maya'});s=cmd(s,'assign',{job_id:'J006',worker_id:'sam'});
+ assert.deepEqual(D.requestedTasks(s,'maya','mine').map(j=>j.id),['J004','J001','J005']);
+ assert.deepEqual(D.requestedTasks(s,'maya','all').map(j=>j.id),['J002','J004','J001','J003','J005']);
+ assert.throws(()=>D.requestedTasks(s,'maya','invalid'),D.DomainError);
+ s=cmd(s,'worker-floor',{worker_id:'maya',floor:'Pediatrics'});assert.deepEqual(D.requestedTasks(s,'maya','mine').map(j=>j.id),['J002','J005']);
+});
+test('floor changes leave existing assignments, current cleaning and messages intact',()=>{
+ let s=start(request());s=request(s,{room_id:'4127'});s=cmd(s,'assign',{job_id:'J002',worker_id:'maya'});
+ const jobs=JSON.stringify(s.jobs),notifications=JSON.stringify(s.notifications);s=cmd(s,'worker-floor',{worker_id:'maya',floor:'Oncology'});
+ assert.equal(JSON.stringify(s.jobs),jobs);assert.equal(JSON.stringify(s.notifications),notifications);
+ assert.equal(s.workers[0].unit,'Pediatrics');assert.equal(s.workers[0].assigned_floor,'Oncology');assert.ok(D.requestedTasks(s,'maya','mine').some(j=>j.id==='J001'&&j.status==='cleaning'));
+ s=finish(s);assert.equal(s.workers[0].assigned_floor,'Oncology');assert.equal(s.workers[0].completed,1);
+});
+test('starting cross-floor work changes travel location without changing assigned floor',()=>{
+ let s=start(request());assert.equal(s.workers[0].unit,'Pediatrics');assert.equal(s.workers[0].assigned_floor,'Cardiology');
+ assert.deepEqual(D.requestedTasks(s,'maya','mine').map(j=>j.id),['J001']);s=cmd(s,'release',{job_id:'J001'});
+ assert.equal(D.requestedTasks(s,'maya','mine').length,0);assert.deepEqual(D.requestedTasks(s,'maya','all').map(j=>j.id),['J001']);
+});
+
 test('default session has one Basic Pediatrics request and no cleaning history',()=>{
  const s=D.newState(T);assert.equal(s.rooms.length,62);assert.equal(s.jobs.length,1);assert.equal(job(s).room_id,'2150');
  assert.equal(job(s).cleaning_class,'basic');assert.equal(job(s).duration,20);assert.deepEqual(job(s).ppe,[]);assert.equal(job(s).status,'queued');
@@ -245,7 +278,7 @@ test('invalid estimates, changes to closed work, and changes to another worker f
  assert.throws(()=>cmd(finish(start(s)),'estimate',{job_id:'J001',minutes:5}),/closed/);
 });
 test('nurse cleaning-level changes do not erase an explicit active-worker estimate',()=>{
- let s=start(request());s=cmd(s,'estimate',{job_id:'J001',minutes:12},T+3*M);s=cmd(s,'edit',{job_id:'J001',cleaning_class:'extra'},T+4*M);
+ let s=start(request());s=cmd(s,'estimate',{job_id:'J001',minutes:12,reason:'Extra cleaning is required.'},T+3*M);s=cmd(s,'edit',{job_id:'J001',cleaning_class:'extra'},T+4*M);
  assert.equal(job(s).duration,30);assert.equal(job(s).forecast_finish,T+15*M);
 });
 test('handoff can record an earlier completion and start the next task atomically',()=>{
@@ -298,7 +331,7 @@ test('audit records keep before/after values, actors, reasons, and original requ
  assert.equal(edit.actor,'Nurse Demo');assert.equal(estimate.actor,'EVS worker 1');assert.equal(estimate.details.reason,'More work.');assert.deepEqual(s.events.find(e=>e.kind==='request').details.ppe,['Gloves']);
 });
 test('export includes reports, recommendations, jobs, settings, and activity as an independent snapshot',()=>{
- const s=analyze(cmd(request(),'sample-feedback')),out=D.exportData(s);assert.equal(out.session_only,true);assert.equal(out.version,'0.18');assert.equal(out.reports.length,5);assert.equal(out.recommendations.length,1);
+ const s=analyze(cmd(request(),'sample-feedback')),out=D.exportData(s);assert.equal(out.session_only,true);assert.equal(out.version,'0.22');assert.equal(out.reports.length,5);assert.equal(out.recommendations.length,1);
  out.reports[0].description='Changed copy';assert.notEqual(s.reports[0].description,'Changed copy');assert.equal(out.exported_at,new Date(T).toISOString());
  const reset=cmd(s,'reset');assert.equal(reset.reports.length,0);assert.equal(reset.recommendations.length,0);assert.equal(reset.jobs.length,1);
 });
@@ -366,9 +399,9 @@ test('performance filters by actual completion rather than request or reporting 
  assert.equal(D.performance(s,null,'today').completed,1);assert.equal(D.performance(s,null,'week').completed,1);assert.equal(D.performance(s,null,'month').completed,1);assert.equal(D.performance(s,null,'year').completed,2);assert.equal(D.performance(s,null,'all').completed,2);assert.throws(()=>D.performance(fresh(),null,'missing'),D.DomainError);
 });
 test('60+ estimates are lower bounds, never become overdue, and are excluded from precision errors',()=>{
- let s=cmd(request(),'estimate',{job_id:'J001',minutes:60,at_least:true});s=start(s);assert.equal(job(s).expected_at_least,true);assert.equal(job(s).attempts[0].initial_at_least,true);assert.equal(job(D.snapshot(s,T+120*M)).overdue,false);
+ let s=cmd(request(),'estimate',{job_id:'J001',minutes:60,at_least:true,reason:'At least an hour is needed for the additional work.'});s=start(s);assert.equal(job(s).expected_at_least,true);assert.equal(job(s).attempts[0].initial_at_least,true);assert.equal(job(D.snapshot(s,T+120*M)).overdue,false);
  s=finish(s,'J001',T+90*M);assert.equal(D.performance(s).initial_error,null);assert.equal(D.performance(s).revised_error,null);
- let p=start(request());p=cmd(p,'estimate',{job_id:'J001',minutes:60,at_least:true},T+5*M);assert.equal(job(p).forecast_at_least,true);assert.equal(job(p).estimate_history[0].at_least,true);p=finish(p,'J001',T+80*M);assert.equal(D.performance(p).initial_error,60);assert.equal(D.performance(p).revised_error,null);
+ let p=start(request());p=cmd(p,'estimate',{job_id:'J001',minutes:60,at_least:true,reason:'At least an hour is needed for the additional work.'},T+5*M);assert.equal(job(p).forecast_at_least,true);assert.equal(job(p).estimate_history[0].at_least,true);p=finish(p,'J001',T+80*M);assert.equal(D.performance(p).initial_error,60);assert.equal(D.performance(p).revised_error,null);
  assert.throws(()=>cmd(request(),'estimate',{job_id:'J001',minutes:50,at_least:true}),/60\+/);
 });
 test('free-form reports infer a display topic without requiring a category selection',()=>{
@@ -401,4 +434,85 @@ test('sample summary paragraphs describe the exact filtered issues and counts',(
 });
 test('custom summaries preserve actual wording and never substitute sample claims',()=>{
  let s=cmd(fresh(),'report',{reporter_role:'nurse',description:'The stethoscope label needs replacing.'});const original=s.settings.floor_instructions.Pediatrics;s=summarize(s);const a=s.feedback_summaries[0];assert.ok(a.paragraphs[0].includes('The stethoscope label needs replacing.'));assert.ok(!a.paragraphs[0].includes('discarded'));assert.equal(s.settings.floor_instructions.Pediatrics,original);assert.equal(s.recommendations.length,0);
+});
+
+test('estimate reasons are mandatory before and during cleaning and invalid changes roll back completely',()=>{
+ for(const base of[request(),start(request())])for(const reason of[undefined,'','   ',null,{},'x'.repeat(601)]){
+  const before=JSON.stringify(base);assert.throws(()=>cmd(base,'estimate',{job_id:'J001',minutes:40,reason},T+M),D.DomainError);assert.equal(JSON.stringify(base),before);assert.equal(base.delays.length,0);assert.equal(job(base).estimate_history.length,0);
+ }
+});
+test('each estimate change logs an immutable reason, author, context, timestamp and linked audit record',()=>{
+ let s=cmd(request(),'estimate',{job_id:'J001',minutes:40,reason:'  Supplies are missing.  '},T+M);const d=s.delays[0];
+ assert.equal(d.id,'D001');assert.equal(d.reason,'Supplies are missing.');assert.equal(d.description,d.reason);assert.equal(d.at,T+M);assert.equal(d.job_id,'J001');assert.equal(d.room_id,'2150');assert.equal(d.unit,'Pediatrics');assert.equal(d.reporter_name,'EVS worker 1');assert.equal(d.kind,'duration');assert.equal(d.before,20);assert.equal(d.after,40);assert.equal(d.direction,'extended');assert.equal(d.status,'open');assert.equal(job(s).status,'queued');assert.equal(job(s).worker_id,null);
+ assert.equal(job(s).estimate_history[0].delay_id,d.id);const e=s.events.find(e=>e.kind==='estimate');assert.equal(e.delay_id,d.id);assert.equal(e.details.reason,d.reason);assert.equal(s.reports.length,0);
+ s=cmd(s,'select-worker',{worker_id:'sam'});s=cmd(s,'estimate',{job_id:'J001',minutes:30,reason:'Supplies arrived; less work remains.'},T+2*M);assert.equal(s.delays[1].reporter_name,'EVS worker 2');assert.equal(s.delays[0].reporter_name,'EVS worker 1');assert.equal(s.delays[0].after,40);assert.equal(s.delays[1].direction,'reduced');
+});
+test('remaining-time records preserve forecasts and distinguish extensions, reductions and open-ended revisions',()=>{
+ let s=start(request());s=cmd(s,'estimate',{job_id:'J001',minutes:30,reason:'Additional cleaning is needed.'},T+5*M);assert.equal(s.delays[0].before,T+20*M);assert.equal(s.delays[0].after,T+35*M);assert.equal(s.delays[0].direction,'extended');
+ s=cmd(s,'estimate',{job_id:'J001',minutes:10,reason:'Only the final checks remain.'},T+10*M);assert.equal(s.delays[1].before,T+35*M);assert.equal(s.delays[1].after,T+20*M);assert.equal(s.delays[1].direction,'reduced');assert.equal(job(s).initial_estimated_finish,T+20*M);
+ s=cmd(s,'estimate',{job_id:'J001',minutes:60,at_least:true,reason:'More than an hour of work remains.'},T+11*M);assert.equal(s.delays[2].direction,'open-ended');s=cmd(s,'estimate',{job_id:'J001',minutes:10,reason:'The remaining scope is now clear.'},T+12*M);assert.equal(s.delays[3].direction,'revised');assert.equal(s.delays[3].before_at_least,true);assert.equal(s.delays[3].at_least,false);assert.equal(s.delays[3].minutes,10);
+});
+test('Reports and Delays use the same filters and reviews but retain independent source sets',()=>{
+ let s=cmd(fresh(),'sample-delays');s=report(s,{unit:'Pediatrics',description:'A separate quality report.'});s=cmd(s,'delay-status',{delay_id:'D001',status:'resolved'},T+M);
+ const filters={type:'delays',status:'resolved',unit:'Pediatrics',timeframe:'month'},ids=D.filteredFeedback(s,filters).map(r=>r.id);assert.deepEqual(ids,['D001']);s=summarize(s,filters);const a=s.feedback_summaries[0];assert.equal(a.type,'delays');assert.deepEqual(a.item_ids,ids);assert.deepEqual(a.delay_ids,ids);assert.deepEqual(a.report_ids,[]);assert.match(a.paragraphs[0],/Supplies|supplies/);assert.ok(!a.paragraphs.join(' ').includes('separate quality report'));
+ assert.equal(D.filteredReports(s).length,1);assert.equal(D.filteredFeedback(s,{type:'delays',timeframe:'all'}).length,10);assert.equal(D.filteredFeedback(s,{type:'delays',timeframe:'month'}).length,9);assert.equal(D.filteredFeedback(s,{type:'delays',unit:'Oncology'}).length,3);assert.throws(()=>D.filteredFeedback(s,{type:'invalid'}),D.DomainError);assert.throws(()=>summarize(s,{type:'delays',status:'reviewed'}),/no displayed delays/);
+});
+test('delay review never changes report review, estimates or the original reason',()=>{
+ let s=cmd(request(),'estimate',{job_id:'J001',minutes:40,reason:'Equipment is unavailable.'});s=report(s);const original=JSON.stringify(job(s));s=cmd(s,'delay-status',{delay_id:'D001',status:'reviewed'},T+M);s=cmd(s,'delay-status',{delay_id:'D001',status:'resolved'},T+2*M);assert.equal(s.delays[0].reviewed_at,T+M);assert.equal(s.delays[0].resolved_at,T+2*M);assert.equal(s.reports[0].status,'open');assert.equal(JSON.stringify(job(s)),original);
+ s=cmd(s,'delay-status',{delay_id:'D001',status:'open'},T+3*M);assert.equal(s.delays[0].resolved_at,null);assert.equal(s.delays[0].reason,'Equipment is unavailable.');assert.equal(s.delays[0].before,20);assert.equal(s.delays[0].after,40);
+ const before=JSON.stringify(s);for(const data of[{delay_id:'D001',status:'bad'},{delay_id:'R001',status:'resolved'}])assert.throws(()=>cmd(s,'delay-status',data),D.DomainError);assert.throws(()=>cmd(s,'report-status',{report_id:'D001',status:'resolved'}),D.DomainError);assert.equal(JSON.stringify(s),before);
+});
+test('sample delays are explicit, idempotent and isolated from live work and reports',()=>{
+ let s=request();const before=JSON.stringify({jobs:s.jobs,rooms:s.rooms,workers:s.workers,reports:s.reports});s=cmd(s,'sample-delays');assert.equal(s.delays.length,10);assert.ok(s.delays.every(d=>d.sample&&d.job_id===null));assert.equal(JSON.stringify({jobs:s.jobs,rooms:s.rooms,workers:s.workers,reports:s.reports}),before);assert.throws(()=>cmd(s,'sample-delays'),/already loaded/);assert.equal(D.performance(s).completed,0);
+ const out=D.exportData(s);assert.equal(out.delays.length,10);out.delays[0].reason='Changed copy';assert.notEqual(s.delays[0].reason,'Changed copy');s=cmd(s,'reset');assert.equal(s.delays.length,0);assert.equal(s.settings.sample_delays_loaded,false);
+});
+test('estimate-change feedback does not inflate cleaning-quality report rates',()=>{
+ let s=start(request());s=cmd(s,'estimate',{job_id:'J001',minutes:30,reason:'Supplies delayed the work.'},T+5*M);s=finish(s,'J001',T+20*M);assert.equal(s.delays.length,1);assert.equal(s.reports.length,0);assert.equal(D.performance(s).completed_with_reports,0);assert.equal(D.performance(s).report_rate,0);
+});
+test('room floor metadata matches the demo room ranges',()=>{
+ const s=fresh();assert.equal(s.rooms.filter(r=>r.floor==='2').length,21);assert.equal(s.rooms.filter(r=>r.floor==='4').length,41);assert.ok(s.rooms.filter(r=>r.unit==='Pediatrics').every(r=>r.floor==='2'));assert.ok(s.rooms.filter(r=>r.unit!=='Pediatrics').every(r=>r.floor==='4'));
+});
+
+test('sample delay summaries explain causes plainly without category or action-count jargon',()=>{
+ const s=cmd(fresh(),'sample-delays'),a=D.buildFeedbackSummary(s,{type:'delays'}),text=a.paragraphs.join('\n');
+ assert.equal(a.paragraphs.length,5);assert.ok(text.includes('Cardiology: Cleaning was delayed because the room was unavailable at the scheduled start.'));assert.ok(text.includes('Oncology: Additional areas needed cleaning before the room could be released.'));assert.ok(text.includes('Pediatrics: Cleaning was delayed because required supplies were unavailable.'));assert.ok(!/other reasons|\d+ extended|\d+ set an open-ended|estimate change cites|Reasons:/i.test(text));
+ const all=D.buildFeedbackSummary(s,{type:'delays',timeframe:'all'});assert.ok(all.paragraphs.some(p=>p.includes('Supplies had to be restocked')));assert.deepEqual(a.item_ids,D.filteredFeedback(s,{type:'delays'}).map(d=>d.id));
+});
+test('delay summaries keep each unit paired with its own free-form explanation',()=>{
+ let s=request();s=cmd(s,'estimate',{job_id:'J001',minutes:40,reason:'Pediatrics supplies have not arrived.'});s=request(s,{room_id:'4100'});s=cmd(s,'estimate',{job_id:'J002',minutes:30,reason:'Cardiology supplies need restocking.'});s=cmd(s,'estimate',{job_id:'J001',minutes:50,reason:'The bedside label needs attention.'});const a=D.buildFeedbackSummary(s,{type:'delays'});
+ const peds=a.paragraphs.filter(p=>p.startsWith('Pediatrics:')).join(' '),card=a.paragraphs.filter(p=>p.startsWith('Cardiology:')).join(' ');assert.ok(peds.includes('Pediatrics supplies have not arrived.'));assert.ok(peds.includes('The bedside label needs attention.'));assert.ok(!peds.includes('Cardiology supplies'));assert.ok(card.includes('Cardiology supplies need restocking.'));assert.ok(!card.includes('Pediatrics supplies'));assert.ok(!a.paragraphs.join(' ').includes('other reasons'));assert.equal(s.delays[0].reason,'Pediatrics supplies have not arrived.');
+});
+
+test('summary groups retain exactly their original sources after new reports and status changes',()=>{
+ let s=summarize(cmd(fresh(),'sample-feedback'),{status:'open',timeframe:'month'}),a=s.feedback_summaries[0],index=a.groups.findIndex(g=>g.key==='stethoscope');
+ const saved=JSON.stringify(a);assert.deepEqual(D.summaryGroupItems(s,a.id,index).map(r=>r.id),['R001','R002']);
+ s=report(s,{unit:'Pediatrics',description:'Another stethoscope was discarded.'});s=cmd(s,'review-summary-group',{summary_id:a.id,group_index:index,status:'reviewed'},T+M);
+ assert.deepEqual(D.summaryGroupItems(s,a.id,index).map(r=>r.status),['reviewed','reviewed']);assert.equal(s.reports.find(r=>r.id==='R006').status,'open');assert.equal(s.reports.find(r=>r.id==='R003').status,'open');
+ assert.equal(JSON.stringify(s.feedback_summaries[0]),saved);assert.equal(D.filteredReports(s,{status:'open',timeframe:'month'}).length,3);
+ assert.deepEqual(s.events.at(-1).details.item_ids,['R001','R002']);assert.equal(s.events.at(-1).summary_id,a.id);
+});
+test('group review preserves resolved items, supports resolution and is idempotent',()=>{
+ let s=summarize(cmd(fresh(),'sample-feedback'),{status:'open'}),index=s.feedback_summaries[0].groups.findIndex(g=>g.key==='stethoscope');
+ s=cmd(s,'report-status',{report_id:'R001',status:'resolved'},T+M);s=cmd(s,'review-summary-group',{summary_id:'S001',group_index:index,status:'reviewed'},T+2*M);
+ assert.equal(s.reports.find(r=>r.id==='R001').status,'resolved');assert.equal(s.reports.find(r=>r.id==='R001').resolved_at,T+M);assert.equal(s.reports.find(r=>r.id==='R002').status,'reviewed');
+ s=cmd(s,'review-summary-group',{summary_id:'S001',group_index:index,status:'resolved'},T+3*M);assert.equal(s.reports.find(r=>r.id==='R001').resolved_at,T+M);assert.equal(s.reports.find(r=>r.id==='R002').resolved_at,T+3*M);
+ const count=s.events.length;s=cmd(s,'review-summary-group',{summary_id:'S001',group_index:index,status:'reviewed'});s=cmd(s,'review-summary-group',{summary_id:'S001',group_index:index,status:'resolved'});assert.equal(s.events.length,count);
+});
+test('delay group review touches only that group, retaining estimates, reports and summary membership',()=>{
+ let s=cmd(request(),'sample-delays');s=cmd(s,'sample-feedback');s=summarize(s,{type:'delays',status:'open',timeframe:'month'});
+ const a=s.feedback_summaries[0],index=a.groups.findIndex(g=>g.unit==='Cardiology'&&g.key==='access'),before=JSON.stringify({jobs:s.jobs,reports:s.reports,summary:a});
+ assert.deepEqual(new Set(D.summaryGroupItems(s,a.id,index).map(r=>r.id)),new Set(['D002','D006','D010']));s=cmd(s,'review-summary-group',{summary_id:a.id,group_index:index,status:'resolved'});
+ assert.ok(D.summaryGroupItems(s,a.id,index).every(r=>r.status==='resolved'));assert.equal(s.delays.find(d=>d.id==='D001').status,'open');assert.equal(JSON.stringify({jobs:s.jobs,reports:s.reports,summary:s.feedback_summaries[0]}),before);
+ assert.equal(D.filteredFeedback(s,{type:'delays',status:'open'}).length,6);assert.equal(D.summaryGroupItems(s,a.id,index).length,3);
+});
+test('invalid summary group reviews fail atomically',()=>{
+ const s=summarize(cmd(fresh(),'sample-feedback')),saved=JSON.stringify(s);
+ for(const data of[{summary_id:'missing',group_index:0,status:'resolved'},{summary_id:'S001',group_index:-1,status:'resolved'},{summary_id:'S001',group_index:999,status:'resolved'},{summary_id:'S001',group_index:'0',status:'resolved'},{summary_id:'S001',group_index:0,status:'open'}])assert.throws(()=>cmd(s,'review-summary-group',data),D.DomainError);
+ assert.equal(JSON.stringify(s),saved);assert.throws(()=>D.summaryGroupItems(s,'S001',null),D.DomainError);
+});
+test('expanded sample delays include repeated causes and coherent during-cleaning forecasts',()=>{
+ const s=cmd(fresh(),'sample-delays');assert.equal(s.delays.length,10);const remaining=s.delays.filter(d=>d.kind==='remaining');assert.equal(remaining.length,2);
+ for(const d of s.delays){const before=d.kind==='remaining'?(d.before-d.at)/M:d.before;assert.ok(d.minutes>before);assert.equal(d.direction,d.at_least?'open-ended':'extended');assert.ok(d.at<=T);}
+ for(const d of remaining)assert.equal(d.after,d.at+d.minutes*M);
+ const a=D.buildFeedbackSummary(s,{type:'delays'});assert.ok(a.groups.filter(g=>g.delay_ids.length>1).length>=3);assert.equal(a.item_ids.length,9);assert.ok(!a.item_ids.includes('D004'));
 });

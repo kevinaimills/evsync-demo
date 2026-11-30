@@ -20,7 +20,11 @@
   function changes(before,after,fields){const result={};for(const key of fields)if(JSON.stringify(before[key])!==JSON.stringify(after[key]))result[key]={before:clone(before[key]??null),after:clone(after[key]??null)};return result;}
   function event(s,kind,message,job=null,actor='System',delta={},extra={}){s.events.push({id:++s.settings.event_seq,at:s.settings.now,kind,message,job_id:job,actor,changes:delta,...extra});}
   function taskOrder(a,b,now=Date.now()){return Number(b.priority==='urgent')-Number(a.priority==='urgent')||Math.max(now,a.available_from)-Math.max(now,b.available_from)||a.requested_at-b.requested_at||compare(a.id,b.id);}
-  function requestedTasks(s,workerId=s.settings.user_worker_id){return s.jobs.filter(j=>j.status==='queued'||(j.worker_id===workerId&&['assigned','cleaning'].includes(j.status))).sort((a,b)=>taskOrder(a,b,s.settings.now));}
+  function requestedTasks(s,workerId=s.settings.user_worker_id,scope='all'){
+    const worker=find(s.workers,workerId,'Worker');if(!['mine','all'].includes(scope))throw new DomainError('Choose My Floors or Show All.');
+    // Direct assignments and current cleaning remain visible even outside floor coverage.
+    return s.jobs.filter(j=>j.status==='queued'?(scope==='all'||find(s.rooms,j.room_id,'Room').unit===worker.assigned_floor):(j.worker_id===workerId&&['assigned','cleaning'].includes(j.status))).sort((a,b)=>taskOrder(a,b,s.settings.now));
+  }
   function myRequests(s,tab='active'){return s.jobs.filter(j=>j.requester_id===s.settings.nurse_id&&(tab==='completed'?j.status==='complete':ACTIVE.has(j.status))).sort((a,b)=>tab==='completed'?b.completed_at-a.completed_at||compare(b.id,a.id):Number(b.status==='cleaning')-Number(a.status==='cleaning')||taskOrder(a,b,s.settings.now));}
   function unreadCompletions(s){return myRequests(s,'completed').filter(j=>j.completion_seen_at==null);}
   function roomStatus(s,room){const active=s.jobs.find(j=>j.room_id===room.id&&ACTIVE.has(j.status));return active?(active.status==='cleaning'?'cleaning':'requested'):room.last_cleaned_at==null?'unknown':'cleaned';}
@@ -71,10 +75,14 @@
     const d=new Date(at);d.setHours(0,0,0,0);if(period==='week')d.setDate(d.getDate()-(d.getDay()+6)%7);if(period==='month')d.setDate(1);if(period==='year'){d.setMonth(0,1);}return d.getTime();
   }
   function inTimeframe(at,now,period='all'){const start=timeframeStart(now,period);return Number.isFinite(at)&&at<=now&&(start===null||at>=start);}
-  function filteredReports(s,{status='all',unit='all',timeframe='month'}={}){
-    if(!['all','open','reviewed','resolved'].includes(status)||(unit!=='all'&&!validUnit(unit)))throw new DomainError('Choose valid report filters.');timeframeStart(s.settings.now,timeframe);
-    return s.reports.filter(r=>(status==='all'||r.status===status)&&(unit==='all'||r.unit===unit||r.unit===null)&&inTimeframe(r.at,s.settings.now,timeframe)).sort((a,b)=>b.at-a.at||compare(b.id,a.id));
+  function feedbackItems(s,type='reports'){
+    if(!['reports','delays'].includes(type))throw new DomainError('Choose Reports or Delays.');return type==='delays'?s.delays:s.reports;
   }
+  function filteredFeedback(s,{type='reports',status='all',unit='all',timeframe='month'}={}){
+    const items=feedbackItems(s,type);if(!['all','open','reviewed','resolved'].includes(status)||(unit!=='all'&&!validUnit(unit)))throw new DomainError('Choose valid feedback filters.');timeframeStart(s.settings.now,timeframe);
+    return items.filter(r=>(status==='all'||r.status===status)&&(unit==='all'||r.unit===unit||r.unit===null)&&inTimeframe(r.at,s.settings.now,timeframe)).sort((a,b)=>b.at-a.at||compare(b.id,a.id));
+  }
+  function filteredReports(s,filters={}){return filteredFeedback(s,{...filters,type:'reports'});}
   function requestFields(s,data){
     const type=data.cleaning_class??'basic';if(!Object.hasOwn(CLASSES,type))throw new DomainError('Choose Basic or Extra cleaning.');
     const ppe=data.ppe===undefined?[]:data.ppe;if(!Array.isArray(ppe)||!ppe.every(p=>PPE.includes(p)))throw new DomainError('Choose valid PPE requirements or leave them empty.');
@@ -99,11 +107,11 @@
     if(s.settings.automatic_assignment)assign(s,j,mostAvailableWorker(s,j).id,'automatic');
   }
   function newState(at=Date.now(),{seedDemo=true}={}){
-    const s={settings:{now:at,job_seq:0,event_seq:0,report_seq:0,recommendation_seq:0,summary_seq:0,notification_seq:0,durations:{basic:20,extra:30},floor_instructions:clone(DEFAULT_INSTRUCTIONS),
-      sample_feedback_loaded:false,sample_performance_loaded:false,automatic_assignment:false,user_worker_id:USER_WORKER_ID,nurse_id:NURSE_ID},
-      rooms:[],workers:[],jobs:[],events:[],reports:[],recommendations:[],feedback_summaries:[],notifications:[],performance_samples:[]};clock(s,at);
-    for(const[unit,first,last]of[['Cardiology',4100,4120],['Oncology',4121,4140],['Pediatrics',2150,2170]])for(let n=first;n<=last;n++)s.rooms.push({id:String(n),unit,status:'unknown',last_cleaned_at:null});
-    for(const[id,name,unit,respirator]of[['maya','EVS worker 1','Cardiology',true],['sam','EVS worker 2','Cardiology',false],['jordan','EVS worker 3','Pediatrics',false],['avery','EVS worker 4','Oncology',true]])s.workers.push({id,name,unit,ppe:respirator?[...PPE]:PPE.slice(0,-1),completed:0});
+    const s={settings:{now:at,job_seq:0,event_seq:0,report_seq:0,delay_seq:0,recommendation_seq:0,summary_seq:0,notification_seq:0,durations:{basic:20,extra:30},floor_instructions:clone(DEFAULT_INSTRUCTIONS),
+      sample_feedback_loaded:false,sample_delays_loaded:false,sample_performance_loaded:false,automatic_assignment:false,user_worker_id:USER_WORKER_ID,nurse_id:NURSE_ID},
+      rooms:[],workers:[],jobs:[],events:[],reports:[],delays:[],recommendations:[],feedback_summaries:[],notifications:[],performance_samples:[]};clock(s,at);
+    for(const[unit,first,last]of[['Cardiology',4100,4120],['Oncology',4121,4140],['Pediatrics',2150,2170]])for(let n=first;n<=last;n++)s.rooms.push({id:String(n),unit,floor:String(Math.floor(n/1000)),status:'unknown',last_cleaned_at:null});
+    for(const[id,name,unit,respirator]of[['maya','EVS worker 1','Cardiology',true],['sam','EVS worker 2','Cardiology',false],['jordan','EVS worker 3','Pediatrics',false],['avery','EVS worker 4','Oncology',true]])s.workers.push({id,name,unit,assigned_floor:unit,ppe:respirator?[...PPE]:PPE.slice(0,-1),completed:0});
     if(seedDemo)createJob(s,{room_id:'2150',cleaning_class:'basic',ppe:[]});return schedule(s);
   }
   function requireOwner(j,id){if(j.worker_id!==id)throw new DomainError('This task belongs to another worker.');}
@@ -134,6 +142,20 @@
       category,description:content(data.description,1200,true),status:'open',reviewed_at:null,resolved_at:null,sample};
     s.reports.push(r);event(s,sample?'example':'issue',`${sample?'Example report':'Issue reported'} · ${room?'Room '+room.id:unit||'General issue'}`,j?.id||null,r.reporter_name,{}, {report_id:r.id,sample,details:{category,unit}});return r;
   }
+  function recordDelay(s,data,{sample=false,at=s.settings.now}={}){
+    const room=find(s.rooms,data.room_id,'Room'),worker=find(s.workers,data.worker_id,'Worker'),reason=content(data.reason,600,true);
+    const previousMinutes=data.kind==='remaining'?Math.max(0,(data.before-at)/MINUTE):data.before;
+    const direction=data.at_least?'open-ended':data.before_at_least?'revised':data.minutes>previousMinutes?'extended':data.minutes<previousMinutes?'reduced':'unchanged';
+    const guessed=topic({description:reason,category:'other'}),category=guessed==='stethoscope'?'equipment':guessed;
+    const delay={id:`D${String(++s.settings.delay_seq).padStart(3,'0')}`,at,job_id:data.job_id||null,room_id:room.id,unit:room.unit,worker_id:worker.id,reporter_role:'evs',reporter_name:worker.name,
+      description:reason,reason,category,kind:data.kind,minutes:data.minutes,before:data.before,after:data.after,before_at_least:!!data.before_at_least,at_least:!!data.at_least,direction,status:'open',reviewed_at:null,resolved_at:null,sample};
+    s.delays.push(delay);if(sample)event(s,'example',`Example estimate change · Room ${room.id}`,null,'EVS Admin',{}, {sample:true,delay_id:delay.id});return delay;
+  }
+  function reviewFeedback(s,type,id,status){
+    const r=find(feedbackItems(s,type),id,type==='delays'?'Estimate change':'Report');if(!['open','reviewed','resolved'].includes(status))throw new DomainError('Choose Open, Reviewed, or Resolved.');
+    const before=r.status;r.status=status;if(status!=='open')r.reviewed_at??=s.settings.now;r.resolved_at=status==='resolved'?s.settings.now:null;
+    event(s,'review',`${r.id} marked ${r.status}`,r.job_id,'EVS Admin',{status:{before,after:r.status}},type==='delays'?{delay_id:r.id}:{report_id:r.id});
+  }
   const RULES={
     stethoscope:{label:'Stethoscope handling',text:'Before leaving the room, confirm the reusable stethoscope has been retained for cleaning and reuse.'},
     equipment:{label:'Reusable equipment',text:'Check the floor instructions before discarding reusable equipment; ask the EVS admin when handling is unclear.'},
@@ -154,9 +176,35 @@
     const excerpts=[...new Set(sources.map(r=>r.description))].slice(0,2).map(t=>`“${t.length>220?t.slice(0,217)+'…':t}”`).join(' ');
     return `${subject} ${count===1?'raises':'raise'} ${group.key==='other'?'an issue for review':'concerns about '+group.label.toLowerCase()}: ${excerpts}`;
   }
+  function groupedDelays(delays){
+    const groups=[];for(const d of delays){const key=topic(d);let g=groups.find(g=>g.key===key&&g.unit===d.unit);if(!g){g={key,unit:d.unit,delay_ids:[]};groups.push(g);}g.delay_ids.push(d.id);}
+    return groups.sort((a,b)=>b.delay_ids.length-a.delay_ids.length||compare(a.unit,b.unit)||compare(a.key,b.key));
+  }
+  function delaySummaryParagraph(group,delays){
+    const sources=group.delay_ids.map(id=>find(delays,id,'Estimate change'));
+    const sampleNarratives={
+      'Required cleaning supplies were unavailable.':'Cleaning was delayed because required supplies were unavailable.',
+      'The room was unavailable at the scheduled start.':'Cleaning was delayed because the room was unavailable at the scheduled start.',
+      'Additional areas need cleaning before the room can be released.':'Additional areas needed cleaning before the room could be released.',
+      'Additional reusable equipment needs cleaning.':'Additional reusable equipment needed cleaning before the room could be released.',
+      'An older example: cleaning supplies had to be restocked.':'Supplies had to be restocked before cleaning could continue.'
+    };
+    const reasons=[...new Set(sources.map(r=>r.reason))],narrative=sources.every(r=>r.sample&&Object.hasOwn(sampleNarratives,r.reason))
+      ?reasons.map(reason=>sampleNarratives[reason]).join(' ')
+      :reasons.slice(0,2).map(t=>`“${t.length>220?t.slice(0,217)+'…':t}”`).join(' ');
+    return `${group.unit}: ${narrative}`;
+  }
   function buildFeedbackSummary(s,filters={}){
-    const scope={status:filters.status??'all',unit:filters.unit??'all',timeframe:filters.timeframe??'month'},reports=filteredReports(s,scope),groups=groupedReports(reports);
-    return {generated_at:s.settings.now,filters:scope,report_ids:reports.map(r=>r.id),groups,paragraphs:groups.map(g=>summaryParagraph(g,reports)),model:'simulated-rules'};
+    const type=filters.type??'reports',scope={status:filters.status??'all',unit:filters.unit??'all',timeframe:filters.timeframe??'month'},items=filteredFeedback(s,{...scope,type});
+    const groups=type==='delays'?groupedDelays(items):groupedReports(items),ids=items.map(r=>r.id);
+    return {type,generated_at:s.settings.now,filters:scope,item_ids:ids,report_ids:type==='reports'?ids:[],delay_ids:type==='delays'?ids:[],groups,
+      paragraphs:groups.map(g=>type==='delays'?delaySummaryParagraph(g,items):summaryParagraph(g,items)),model:'simulated-rules'};
+  }
+  function summaryGroupItems(s,summaryId,groupIndex){
+    const summary=find(s.feedback_summaries,summaryId,'Summary');
+    if(!Number.isInteger(groupIndex)||groupIndex<0||groupIndex>=summary.groups.length)throw new DomainError('Choose a valid summary group.');
+    const group=summary.groups[groupIndex],ids=summary.type==='delays'?group.delay_ids:group.report_ids,items=feedbackItems(s,summary.type);
+    return ids.map(id=>find(items,id,summary.type==='delays'?'Estimate change':'Report'));
   }
   function loadPerformanceSamples(s){
     if(s.settings.sample_performance_loaded)throw new DomainError('Sample performance data is already loaded.');
@@ -197,6 +245,11 @@
     const user=s.settings.user_worker_id,now=s.settings.now;
     if(action==='request')createJob(s,data);
     else if(action==='select-worker'){find(s.workers,data.worker_id,'Worker');s.settings.user_worker_id=data.worker_id;}
+    else if(action==='worker-floor'){
+      const worker=find(s.workers,data.worker_id,'Worker');if(!validUnit(data.floor))throw new DomainError('Choose a valid floor.');
+      const before=worker.assigned_floor;worker.assigned_floor=data.floor;
+      if(before!==data.floor)event(s,'worker-floor',`${worker.name} assigned to ${data.floor}`,null,'EVS Admin',{assigned_floor:{before,after:data.floor}},{details:{worker_id:worker.id}});
+    }
     else if(action==='seen-assignments'){for(const n of unreadAssignments(s))if(!data.job_id||n.job_id===data.job_id)n.seen_at=now;}
     else if(action==='seen-completions'){for(const j of unreadCompletions(s))j.completion_seen_at=now;}
     else if(action==='automatic'){
@@ -207,19 +260,42 @@
       s.settings.floor_instructions[data.unit]=next;
       event(s,'instructions',`${data.unit} floor instructions updated`,null,'EVS Admin',{instructions:{before,after:next}},{details:{unit:data.unit}});
     }else if(action==='report')recordReport(s,data);
-    else if(action==='report-status'){
-      const r=find(s.reports,data.report_id,'Report');if(!['open','reviewed','resolved'].includes(data.status))throw new DomainError('Choose Open, Reviewed, or Resolved.');
-      const before=r.status;r.status=data.status;if(data.status!=='open')r.reviewed_at??=now;r.resolved_at=data.status==='resolved'?now:null;
-      event(s,'review',`${r.id} marked ${r.status}`,r.job_id,'EVS Admin',{status:{before,after:r.status}},{report_id:r.id});
+    else if(action==='report-status'){reviewFeedback(s,'reports',data.report_id,data.status);
+    }else if(action==='delay-status'){reviewFeedback(s,'delays',data.delay_id,data.status);
     }else if(action==='sample-feedback'){
       if(s.settings.sample_feedback_loaded)throw new DomainError('Sample feedback is already loaded.');
       const samples=[['Pediatrics','equipment','A reusable stethoscope was discarded instead of being retained for cleaning.',18],['Pediatrics','equipment','Please remind EVS to retain and clean reusable stethoscopes; this has happened more than once.',42],['Pediatrics','cleaning','The area under the bed was missed in a room turnover.',60],[null,'supplies','Some tasks are delayed because needed supplies are not available at the start.',24],['Pediatrics','access','An older example: a room was unavailable at its scheduled time.',45*24]];
       for(const[unit,category,description,hours]of samples)recordReport(s,{reporter_role:'nurse',unit,category,description},{sample:true,at:now-hours*60*MINUTE});s.settings.sample_feedback_loaded=true;
+    }else if(action==='sample-delays'){
+      if(s.settings.sample_delays_loaded)throw new DomainError('Sample delays are already loaded.');
+      const samples=[
+        ['2150','jordan',20,40,false,'Required cleaning supplies were unavailable.',18],
+        ['4101','sam',20,30,false,'The room was unavailable at the scheduled start.',42],
+        ['4127','avery',30,60,true,'Additional areas need cleaning before the room can be released.',60],
+        ['2151','jordan',20,30,false,'An older example: cleaning supplies had to be restocked.',45*24],
+        ['2152','jordan',10,30,false,'Required cleaning supplies were unavailable.',4,'remaining'],
+        ['4102','maya',10,20,false,'The room was unavailable at the scheduled start.',8,'remaining'],
+        ['4128','avery',30,50,false,'Additional areas need cleaning before the room can be released.',12],
+        ['2153','jordan',20,40,false,'Additional reusable equipment needs cleaning.',6],
+        ['4129','avery',30,40,false,'Required cleaning supplies were unavailable.',1],
+        ['4103','sam',20,40,false,'The room was unavailable at the scheduled start.',2]
+      ];
+      for(const[room_id,worker_id,before,minutes,at_least,reason,hours,kind='duration']of samples){
+        const at=now-hours*60*MINUTE,remaining=kind==='remaining';
+        recordDelay(s,{room_id,worker_id,before:remaining?at+before*MINUTE:before,after:remaining?at+minutes*MINUTE:minutes,minutes,at_least,reason,kind},{sample:true,at});
+      }s.settings.sample_delays_loaded=true;
     }else if(action==='sample-performance'){loadPerformanceSamples(s);
     }else if(action==='summarize-feedback'){
-      const summary=buildFeedbackSummary(s,data.filters);if(!summary.report_ids.length)throw new DomainError('There are no displayed reports to summarize.');
+      const summary=buildFeedbackSummary(s,data.filters);if(!summary.item_ids.length)throw new DomainError(`There are no displayed ${summary.type} to summarize.`);
       summary.id=`S${String(++s.settings.summary_seq).padStart(3,'0')}`;s.feedback_summaries.push(summary);
-      event(s,'analysis',`${summary.report_ids.length} displayed reports summarized`,null,'EVS Admin',{}, {summary_id:summary.id,details:{filters:summary.filters,report_ids:summary.report_ids,model:summary.model}});
+      event(s,'analysis',`${summary.item_ids.length} displayed ${summary.type} summarized`,null,'EVS Admin',{}, {summary_id:summary.id,details:{type:summary.type,filters:summary.filters,item_ids:summary.item_ids,report_ids:summary.report_ids,delay_ids:summary.delay_ids,model:summary.model}});
+    }else if(action==='review-summary-group'){
+      const summary=find(s.feedback_summaries,data.summary_id,'Summary'),items=summaryGroupItems(s,summary.id,data.group_index);
+      if(!['reviewed','resolved'].includes(data.status))throw new DomainError('Choose Reviewed or Resolved.');
+      // Reviewing open items must never reopen a resolved item.
+      const targets=items.filter(r=>data.status==='reviewed'?r.status==='open':r.status!=='resolved');
+      for(const r of targets)reviewFeedback(s,summary.type,r.id,data.status);
+      if(targets.length)event(s,'summary-review',`${targets.length} source ${summary.type} marked ${data.status}`,null,'EVS Admin',{}, {summary_id:summary.id,details:{group_index:data.group_index,type:summary.type,item_ids:targets.map(r=>r.id),status:data.status}});
     }else if(action==='recommendation'){
       const summary=find(s.feedback_summaries,data.summary_id,'Feedback summary'),r=buildRecommendation(s,data.unit,summary);r.id=`A${String(++s.settings.recommendation_seq).padStart(3,'0')}`;r.applied_at=null;s.recommendations.push(r);
       event(s,'analysis',`${r.unit} instruction draft prepared`,null,'EVS Admin',{}, {recommendation_id:r.id,details:{unit:r.unit,summary_id:summary.id,report_ids:r.report_ids,model:r.model}});
@@ -251,12 +327,12 @@
         event(s,'start',`Started Room ${room.id}`,j.id,workerName(s),{status:{before:'requested',after:'cleaning'}},{details:{initial_estimated_finish:finish,expected_minutes:expectedMinutes(j),instructions_at_start:j.instructions_at_start,ppe:[...j.ppe]}});
       }else if(action==='estimate'){
         if(!ACTIVE.has(j.status))throw new DomainError('This request is already closed.');if(j.status!=='queued')requireOwner(j,user);
-        if(!Number.isInteger(data.minutes)||data.minutes<1||data.minutes>240)throw new DomainError('Enter 1–240 whole minutes.');if(data.at_least===true&&data.minutes!==60)throw new DomainError('Choose 60+ minutes for an open-ended estimate.');const reason=content(data.reason??'',600);
-        const previous=j.status==='cleaning'?j.forecast_finish:expectedMinutes(j),kind=j.status==='cleaning'?'remaining':'duration';
+        if(!Number.isInteger(data.minutes)||data.minutes<1||data.minutes>240)throw new DomainError('Enter 1–240 whole minutes.');if(data.at_least===true&&data.minutes!==60)throw new DomainError('Choose 60+ minutes for an open-ended estimate.');const reason=content(data.reason??'',600);if(!reason)throw new DomainError('Explain why the estimate is changing.');
+        const previous=j.status==='cleaning'?j.forecast_finish:expectedMinutes(j),kind=j.status==='cleaning'?'remaining':'duration',beforeAtLeast=kind==='remaining'?j.forecast_at_least:j.expected_at_least;
         const atLeast=data.at_least===true;
         if(kind==='remaining'){j.forecast_finish=now+data.minutes*MINUTE;j.forecast_at_least=atLeast;activeAttempt(j).last_estimated_finish=j.forecast_finish;activeAttempt(j).last_at_least=atLeast;}else {j.expected_minutes=data.minutes;j.expected_at_least=atLeast;}
-        const next=kind==='remaining'?j.forecast_finish:expectedMinutes(j);j.estimate_history.push({at:now,kind,minutes:data.minutes,at_least:atLeast,reason,before:previous,after:next});
-        event(s,'estimate',`Room ${room.id} ${kind==='remaining'?'remaining time':'cleaning estimate'} revised`,j.id,workerName(s),{[kind==='remaining'?'estimated_finish':'expected_minutes']:{before:previous,after:next}},{details:{reason,minutes:data.minutes,at_least:atLeast,kind}});
+        const next=kind==='remaining'?j.forecast_finish:expectedMinutes(j),delay=recordDelay(s,{job_id:j.id,room_id:room.id,worker_id:user,kind,minutes:data.minutes,at_least:atLeast,before_at_least:beforeAtLeast,reason,before:previous,after:next});j.estimate_history.push({at:now,kind,minutes:data.minutes,at_least:atLeast,before_at_least:beforeAtLeast,reason,before:previous,after:next,delay_id:delay.id});
+        event(s,'estimate',`Room ${room.id} ${kind==='remaining'?'remaining time':'cleaning estimate'} revised`,j.id,workerName(s),{[kind==='remaining'?'estimated_finish':'expected_minutes']:{before:previous,after:next}},{delay_id:delay.id,details:{reason,minutes:data.minutes,at_least:atLeast,kind}});
       }else if(action==='release'){if(j.status!=='cleaning')throw new DomainError('This cleaning has not started.');requireOwner(j,user);release(s,j,workerName(s));}
       else if(action==='unassign'){if(j.status!=='assigned')throw new DomainError('Only an unstarted assignment can be returned to the queue.');release(s,j,'EVS Admin');}
       else if(action==='cancel'){
@@ -278,7 +354,7 @@
     const r=schedule(clock(clone(s),at));r.classes=clone(CLASSES);r.ppe_options=[...PPE];r.categories=clone(CATEGORIES);r.events.reverse();r.reports.sort((a,b)=>b.at-a.at||compare(b.id,a.id));
     r.metrics={requested:r.rooms.filter(v=>v.status==='requested').length,cleaning:r.rooms.filter(v=>v.status==='cleaning').length,cleaned:r.rooms.filter(v=>v.status==='cleaned').length};return r;
   }
-  function exportData(s){return {version:'0.18',exported_at:new Date(s.settings.now).toISOString(),session_only:true,settings:clone(s.settings),jobs:clone(s.jobs),reports:clone(s.reports),recommendations:clone(s.recommendations),feedback_summaries:clone(s.feedback_summaries),notifications:clone(s.notifications),workers:clone(s.workers),performance_samples:clone(s.performance_samples),events:clone(s.events)};}
+  function exportData(s){return {version:'0.22',exported_at:new Date(s.settings.now).toISOString(),session_only:true,settings:clone(s.settings),jobs:clone(s.jobs),reports:clone(s.reports),delays:clone(s.delays),recommendations:clone(s.recommendations),feedback_summaries:clone(s.feedback_summaries),notifications:clone(s.notifications),workers:clone(s.workers),performance_samples:clone(s.performance_samples),events:clone(s.events)};}
   return Object.freeze({USER_WORKER_ID,NURSE_ID,MINUTE,DAY,FLOOR_MAX,TIMEFRAMES:clone(TIMEFRAMES),CLASSES:clone(CLASSES),PPE:[...PPE],CATEGORIES:clone(CATEGORIES),DomainError,newState,schedule,transact,snapshot,
-    requestedTasks,taskOrder,myRequests,unreadCompletions,roomStatus,sortedRooms,travelMinutes,floorInstructions,instructions,startIssue,expectedMinutes,workerName,availableWorkers,unreadAssignments,mostAvailableWorker,timeframeStart,inTimeframe,filteredReports,buildFeedbackSummary,buildRecommendation,performance,exportData});
+    requestedTasks,taskOrder,myRequests,unreadCompletions,roomStatus,sortedRooms,travelMinutes,floorInstructions,instructions,startIssue,expectedMinutes,workerName,availableWorkers,unreadAssignments,mostAvailableWorker,timeframeStart,inTimeframe,feedbackItems,filteredFeedback,filteredReports,buildFeedbackSummary,summaryGroupItems,buildRecommendation,performance,exportData});
 });

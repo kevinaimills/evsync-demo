@@ -396,3 +396,34 @@ details[open]>summary { margin-bottom:9px; }
 /* Separate assignment and protective equipment from the requested-work amber. */
 .badge.assigned { color:var(--info-ink); background:var(--info-bg); }
 .ppe-chip.ppe-emphasis { color:#8c4650; background:#fdf0f2; border-color:#e7c8cd; }
+
+.room-picker-row { display:grid; grid-template-columns:88px minmax(0,1fr); gap:8px; margin:0 0 17px; }
+.room-picker-row>.form-field { min-width:0; margin-bottom:0; }
+
+/* Floor coverage and worker selection share the existing large touch targets. */
+.worker-picker-question { margin:10px 0 18px; font-size:20px; line-height:1.35; }
+.worker-demo-options { gap:10px; margin-top:0; }
+.worker-demo-choice { min-height:64px; padding:14px; font-size:16px; }
+.task-scope-select { width:124px; max-width:124px; min-height:46px; padding:9px 7px; font-size:16px; }
+.worker-context { margin:4px 0 14px; font-size:14px; color:var(--muted); }
+.worker-floor-card { min-height:76px; }
+.worker-floor-card small { font-size:14px; }
+.admin-nav { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; padding-left:10px; padding-right:10px; }
+.admin-nav button { min-width:0; padding:10px 4px; font-size:14px; }
+.feedback-type-tabs { display:grid; grid-template-columns:1fr 1fr; gap:14px; border-bottom:1px solid var(--line); margin:0 0 14px; }
+.feedback-type-tabs button { min-height:48px; background:transparent; border:0; border-bottom:3px solid transparent; border-radius:0; padding:9px; font-size:16px; color:var(--muted); font-weight:600; }
+.feedback-type-tabs button.selected { color:var(--green); border-bottom-color:var(--green); }
+.feedback-card>small.estimate-change-line { color:var(--info-ink); font-size:12px; line-height:1.5; }
+
+/* Each summary opens its exact sources; review controls sit outside source buttons. */
+.summary-group-list { display:flex; flex-direction:column; gap:12px; }
+.summary-group-card { display:flex; flex-direction:column; align-items:stretch; gap:9px; width:100%; padding:16px; border:1px solid var(--line); border-radius:12px; background:white; text-align:left; }
+.summary-group-text,.summary-group-context { font-size:16px; line-height:1.6; overflow-wrap:anywhere; }
+.summary-group-meta { font-size:14px; color:var(--muted); }
+.summary-group-action { font-size:14px; font-weight:650; color:var(--green); }
+.summary-source-card { border:1px solid var(--line); border-radius:12px; overflow:hidden; background:white; }
+.summary-source-card .feedback-card { border:0; border-radius:0; }
+.summary-source-review { display:flex; align-items:center; gap:12px; padding:10px 14px; border-top:1px solid var(--line); background:var(--paper); }
+.summary-source-review label { flex:none; font-size:14px; }
+.summary-source-review select { flex:1; width:100%; min-width:0; min-height:46px; padding:8px; }
+.summary-review-actions>button { padding:10px 6px; font-size:14px; white-space:normal; }

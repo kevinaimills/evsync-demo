@@ -59,11 +59,57 @@ function harness(at=T,{blank=false}={}){
  }
  return{run,click,change,submit,seed,flushFrames(){while(frames.length)frames.shift()();},nodes,ctx,document,content,intervals,listeners,estimates:()=>estimates,advance(ms){instant+=ms;},tick(){for(const t of intervals)t.fn();},html:()=>nodes.get('phone-app').innerHTML,rooms:()=>nodes.get('room-list').innerHTML};
 }
-async function worker(h,id='J001'){await h.click({demo:'evs'});await h.click({task:id});}
+async function enterWorker(h,workerId=h.run('state.settings.user_worker_id'),scope='all'){
+ await h.click({action:'main-menu'});await h.click({demo:'evs'});await h.click({demoWorker:workerId});
+ if(scope==='all')await h.change('task-scope','all');
+}
+async function worker(h,id='J001'){await enterWorker(h);await h.click({task:id});}
 async function start(h,id='J001'){await h.change('ppe-confirmed',true);await h.click({action:'start',job:id});}
 
 const requestFields=(extra={})=>{const data={room_id:'4100',cleaning_class:'basic',priority:'routine',ppe:[],notes:'',availability_option:'now',...extra};if(extra.availability_mode)data.availability_option=extra.availability_mode==='later'?'custom':'now';delete data.availability_mode;return data;};
 const actionArea=h=>h.html().slice(h.html().indexOf('worker-action-area'));
+
+test('EVS demo entry first asks which worker, with current floor labels and Back',async()=>{
+ const h=harness(),before=h.run('JSON.stringify(state.jobs)');await h.click({demo:'evs'});
+ assert.equal(h.run('role'),'menu');assert.equal(h.run('screen'),'worker-picker');assert.ok(h.html().includes('Which EVS worker are you?'));
+ assert.deepEqual([...h.html().matchAll(/data-demo-worker="([^"]+)"/g)].map(m=>m[1]),['maya','sam','jordan','avery']);
+ for(const text of['EVS worker 1 (Cardiology)','EVS worker 2 (Cardiology)','EVS worker 3 (Pediatrics)','EVS worker 4 (Oncology)'])assert.ok(h.html().includes(text));
+ assert.match(h.html(),/class="back-button" data-action="main-menu"/);await h.click({action:'main-menu'});assert.equal(h.run('screen'),'menu');assert.ok(h.html().includes('Nurse Demo'));assert.equal(h.run('JSON.stringify(state.jobs)'),before);
+});
+test('choosing a worker opens My Floors by default, replacing the identity dropdown',async()=>{
+ const h=harness();await enterWorker(h,'jordan','mine');assert.equal(h.run('role'),'evs');assert.equal(h.run('selectedWorker'),'jordan');assert.equal(h.run('state.settings.user_worker_id'),'jordan');
+ assert.equal(h.nodes.get('task-scope').value,'mine');assert.ok(h.html().includes('EVS worker 3 · Pediatrics'));assert.ok(h.html().includes('data-task="J001"'));assert.ok(!h.html().includes('id="demo-worker"'));
+ assert.deepEqual([...h.html().matchAll(/<option value="([^"]+)"/g)].map(m=>m[1]),['mine','all']);
+});
+test('My Floors and Show All switch queue scope without changing employee or task data',async()=>{
+ const h=harness();h.seed([{room_id:'4100'},{room_id:'2150',priority:'urgent'},{room_id:'4127'}]);await enterWorker(h,'maya','mine');
+ assert.ok(h.html().includes('data-task="J001"'));assert.ok(!h.html().includes('data-task="J002"'));assert.ok(!h.html().includes('data-task="J003"'));const before=h.run('JSON.stringify(simulation)');
+ await h.change('task-scope','all');assert.equal(h.run('selectedWorker'),'maya');assert.equal([...h.html().matchAll(/data-task=/g)].length,3);assert.ok(h.html().indexOf('data-task="J002"')<h.html().indexOf('data-task="J001"'));assert.equal(h.run('JSON.stringify(simulation)'),before);
+ await h.click({task:'J002'});await h.click({backTasks:''});assert.equal(h.nodes.get('task-scope').value,'all');await h.change('task-scope','mine');assert.ok(!h.html().includes('data-task="J002"'));
+});
+test('Admin Workers edits a floor and the updated label and queue appear on demo entry',async()=>{
+ const h=harness();await h.click({demo:'admin'});await h.click({adminScreen:'workers'});
+ assert.equal([...h.html().matchAll(/data-worker-profile=/g)].length,4);assert.match(h.html(),/data-admin-screen="workers" class="selected" aria-current="page"/);
+ await h.click({workerProfile:'maya'});assert.equal(h.run('screen'),'worker-profile');assert.match(h.html(),/class="back-button" data-screen="workers"/);assert.equal(h.nodes.get('worker-floor').value,'Cardiology');
+ assert.deepEqual([...h.html().matchAll(/<option value="([^"]+)"/g)].map(m=>m[1]),['Cardiology','Oncology','Pediatrics']);await h.change('worker-floor','Pediatrics');
+ assert.equal(h.run('state.workers[0].assigned_floor'),'Pediatrics');assert.equal(h.nodes.get('toast').textContent,'Floor assignment saved');await h.click({screen:'workers'});assert.match(h.html(),/data-worker-profile="maya"[^>]*><span><strong>EVS worker 1<\/strong><small>Pediatrics/);
+ await h.click({action:'main-menu'});await h.click({demo:'evs'});assert.ok(h.html().includes('EVS worker 1 (Pediatrics)'));await h.click({demoWorker:'maya'});assert.equal(h.nodes.get('task-scope').value,'mine');assert.ok(h.html().includes('data-task="J001"'));
+});
+test('off-floor direct assignments and active cleaning stay visible under My Floors',async()=>{
+ const h=harness();await h.click({demo:'admin'});await h.click({adminTask:'J001'});await h.click({action:'choose-employee',job:'J001'});await h.click({assignWorker:'maya'});
+ await enterWorker(h,'maya','mine');assert.ok(h.html().includes('New assignment'));assert.ok(h.html().includes('data-task="J001"'));await h.click({task:'J001'});await start(h);
+ await h.click({demo:'admin'});await h.click({adminScreen:'workers'});await h.click({workerProfile:'maya'});await h.change('worker-floor','Oncology');await enterWorker(h,'maya','mine');
+ assert.ok(h.html().includes('Cleaning now'));assert.ok(h.html().includes('data-task="J001"'));assert.ok(h.html().includes('EVS worker 1 · Oncology'));await h.click({task:'J001'});await h.click({action:'complete-job',job:'J001'});assert.equal(h.run('state.jobs[0].status'),'complete');
+});
+test('reentering the worker demo asks again and resets the filter without losing work',async()=>{
+ const h=harness();await enterWorker(h,'maya');assert.equal(h.nodes.get('task-scope').value,'all');await h.click({action:'main-menu'});await h.click({demo:'evs'});assert.equal(h.run('screen'),'worker-picker');
+ await h.click({demoWorker:'jordan'});assert.equal(h.run('selectedWorker'),'jordan');assert.equal(h.nodes.get('task-scope').value,'mine');assert.ok(h.html().includes('data-task="J001"'));assert.equal(h.run('state.jobs.length'),1);
+});
+test('empty floor scope explains Show All and a floor change preserves other employees',async()=>{
+ const h=harness();await enterWorker(h,'maya','mine');assert.ok(h.html().includes('No tasks for Cardiology.'));assert.ok(h.html().includes('Choose Show All to see other floors.'));
+ await h.change('task-scope','all');assert.ok(h.html().includes('data-task="J001"'));await h.click({demo:'admin'});await h.click({adminScreen:'workers'});await h.click({workerProfile:'maya'});await h.change('worker-floor','Pediatrics');
+ assert.equal(h.run('state.workers.find(w=>w.id==="sam").assigned_floor'),'Cardiology');assert.equal(h.run('state.workers.find(w=>w.id==="avery").assigned_floor'),'Oncology');
+});
 
 test('initial menu and single demo request retain the 62-room local-only setup',async()=>{
  const h=harness();for(const text of['Nurse Demo','EVS Worker Demo','EVS Admin Demo'])assert.ok(h.html().includes(text));
@@ -161,7 +207,7 @@ test('Later respects reduced motion, and switching to Now does not add a scroll'
 test('future requests cannot start early; the live clock enables starting without clearing acknowledgement',async()=>{
  const h=harness(T,{blank:true});await h.click({demo:'nurse'});await h.click({room:'4127'});
  await h.submit(requestFields({room_id:'4127',availability_mode:'later',available_from:'2026-05-30T06:30'}));assert.equal(h.run('state.jobs[0].available_from'),T+30*M);
- await h.click({demo:'evs'});assert.ok(h.html().includes('From 06:30, 05/30'));await h.click({task:'J001'});await h.change('ppe-confirmed',true);
+ await enterWorker(h);assert.ok(h.html().includes('From 06:30, 05/30'));await h.click({task:'J001'});await h.change('ppe-confirmed',true);
  assert.equal(h.nodes.get('start-job').disabled,true);assert.match(h.nodes.get('start-restriction').textContent,/not available/);assert.equal([...actionArea(h).matchAll(/<button/g)].length,1);
  const checkbox=h.nodes.get('ppe-confirmed');h.advance(30*M);h.tick();assert.equal(h.nodes.get('start-job').disabled,false);assert.equal(checkbox.checked,true);assert.equal(h.nodes.get('ppe-confirmed'),checkbox);
  await h.click({action:'start',job:'J001'});assert.equal(h.run('state.jobs[0].started_at'),T+30*M);
@@ -212,7 +258,7 @@ test('Nurse room and request lists keep the status order and support filtering',
 });
 test('worker lists remain urgent-first and exclude another worker’s assignments',async()=>{
  const h=harness();h.seed();h.run('simulation=Domain.transact(simulation,"request",{room_id:"4100"});simulation=Domain.transact(simulation,"assign",{job_id:"J003",worker_id:"sam"});state=Domain.snapshot(simulation);');
- await h.click({demo:'evs'});assert.ok(h.html().indexOf('data-task="J001"')<h.html().indexOf('data-task="J002"'));assert.ok(!h.html().includes('Room 4100'));assert.ok(h.html().includes('Gloves'));assert.ok(h.html().includes('No PPE required'));
+ await enterWorker(h);assert.ok(h.html().indexOf('data-task="J001"')<h.html().indexOf('data-task="J002"'));assert.ok(!h.html().includes('Room 4100'));assert.ok(h.html().includes('Gloves'));assert.ok(h.html().includes('No PPE required'));
 });
 test('invalid dates display a form error without losing the single unsaved note',async()=>{
  const h=harness();await h.click({demo:'nurse'});await h.click({room:'4100'});const note=h.nodes.get('nurse-note');note.value='Unsent note';
@@ -251,6 +297,11 @@ const modalHtml=h=>h.nodes.get('modal-root').innerHTML;
 async function input(h,id,value){const el=h.nodes.get(id);assert.ok(el,`${id} exists`);el.value=value;await h.listeners.input({target:el});}
 async function adminSettings(h){await h.click({demo:'admin'});await h.click({adminScreen:'settings'});}
 async function sampleSummary(h){await h.click({demo:'admin'});await h.click({adminScreen:'feedback'});await h.click({action:'sample-feedback'});await h.click({action:'summarize-feedback'});}
+async function openSummaryGroup(h,id){
+ const index=h.run(`currentFeedbackSummary().groups.findIndex(g=>(g.report_ids||g.delay_ids).includes(${JSON.stringify(id)}))`);
+ assert.ok(index>=0);assert.ok(h.html().includes(`data-summary-group="${index}"`));await h.click({summaryGroup:String(index)});
+ assert.equal(h.run('screen'),'feedback-group');assert.ok(h.html().includes(`data-view-${id.startsWith('D')?'delay':'report'}="${id}"`));
+}
 
 test('Nurse report entry opens both open orders and recent completed work',async()=>{
  const h=harness();h.seed();await worker(h);await start(h);await h.click({action:'complete-job',job:'J001'});await h.click({demo:'nurse'});
@@ -310,7 +361,7 @@ test('current cleaning stays pinned above urgent waiting work and availability g
  await worker(h);await start(h);await h.click({backTasks:''});const html=h.html();assert.ok(html.includes('Cleaning now'));assert.ok(html.includes('Urgent · available later'));assert.ok(html.includes('Available now'));
  assert.ok(html.indexOf('data-task="J001"')<html.indexOf('data-task="J002"'));assert.ok(html.indexOf('data-task="J002"')<html.indexOf('data-task="J003"'));
 });
-test('estimate changes work before starting and while cleaning, with optional dictated reasons',async()=>{
+test('estimate changes work before starting and while cleaning, with mandatory dictated reasons',async()=>{
  const h=harness();await worker(h);await h.click({action:'estimate-dialog',job:'J001'});
  assert.ok(modalHtml(h).includes('How long will cleaning take?'));assert.ok(modalHtml(h).includes('data-dictate="estimate-reason"'));
  await h.submit({minutes:'40',reason:'Extra work expected.'},'estimate-form');assert.equal(h.run('state.jobs[0].expected_minutes'),40);assert.equal(h.run('state.jobs[0].status'),'queued');
@@ -358,11 +409,11 @@ test('Feedback summary describes the displayed reports with a concise simulation
  await h.click({screen:'feedback'});await h.change('feedback-timeframe','all');await h.click({action:'summarize-feedback'});assert.ok(h.html().includes('5 displayed reports'));assert.ok(h.html().includes('unavailable at its scheduled cleaning time'));
 });
 test('summary source reports return to the summary without modifying instructions',async()=>{
- const h=harness();await sampleSummary(h);const paragraphs=h.run('JSON.stringify(currentFeedbackSummary().paragraphs)');await h.click({viewReport:'R001'});assert.equal(h.run('screen'),'feedback-report');assert.match(h.html(),/data-screen="feedback-summary"/);await h.click({screen:'feedback-summary'});assert.equal(h.run('JSON.stringify(currentFeedbackSummary().paragraphs)'),paragraphs);
+ const h=harness();await sampleSummary(h);const paragraphs=h.run('JSON.stringify(currentFeedbackSummary().paragraphs)');await openSummaryGroup(h,'R001');await h.click({viewReport:'R001'});assert.equal(h.run('screen'),'feedback-report');assert.match(h.html(),/data-screen="feedback-group"/);await h.click({screen:'feedback-group'});await h.click({screen:'feedback-summary'});assert.equal(h.run('JSON.stringify(currentFeedbackSummary().paragraphs)'),paragraphs);
 });
 test('an unknown general issue is summarized using the actual reported content',async()=>{
  const h=harness();h.run('simulation=Domain.transact(simulation,"report",{reporter_role:"nurse",description:"Workers keep fooing when they should bar."});state=Domain.snapshot(simulation);');await h.click({demo:'admin'});await h.click({adminScreen:'feedback'});await h.click({action:'summarize-feedback'});
- assert.ok(h.html().includes('1 displayed report'));assert.ok(h.html().includes('Workers keep fooing when they should bar.'));assert.ok(h.html().includes('data-view-report="R001"'));assert.equal(h.run('state.recommendations.length'),0);
+ assert.ok(h.html().includes('1 displayed report'));assert.ok(h.html().includes('Workers keep fooing when they should bar.'));await openSummaryGroup(h,'R001');assert.ok(h.html().includes('data-view-report="R001"'));assert.equal(h.run('state.recommendations.length'),0);
 });
 test('Settings contains no AI or reminder toggle and retains unsaved floor edits on clock refresh',async()=>{
  const h=harness();await adminSettings(h);const field=h.nodes.get('floor-instructions');field.value='Unsent edits';h.advance(M);h.tick();
@@ -405,12 +456,12 @@ test('report form uses one dictated problem field and Back retains its draft for
 test('estimate picker scrolls through six ten-minute options including 60+ before and during cleaning',async()=>{
  const h=harness();await worker(h);await h.click({action:'estimate-dialog',job:'J001'});assert.match(modalHtml(h),/<select id="estimate-minutes"[^>]*size="4"/);assert.deepEqual([...modalHtml(h).matchAll(/<option value="([^"]+)"/g)].map(m=>m[1]),['10','20','30','40','50','60+']);assert.ok(!modalHtml(h).includes('type="number"'));
  await h.submit({minutes:'60+',reason:'Additional work.'},'estimate-form');assert.equal(h.run('state.jobs[0].expected_at_least'),true);assert.ok(h.html().includes('60+ min'));await start(h);h.advance(70*M);h.tick();assert.ok(!h.estimates().some(e=>e.textContent.includes('overdue')));assert.equal(h.run('state.jobs[0].overdue'),false);
- await h.click({action:'estimate-dialog',job:'J001'});assert.equal(h.nodes.get('estimate-minutes').value,'60+');await h.submit({minutes:'10',reason:''},'estimate-form');assert.equal(h.run('state.jobs[0].forecast_at_least'),false);
+ await h.click({action:'estimate-dialog',job:'J001'});assert.equal(h.nodes.get('estimate-minutes').value,'60+');await h.submit({minutes:'10',reason:'Fewer areas remain.'},'estimate-form');assert.equal(h.run('state.jobs[0].forecast_at_least'),false);
 });
 test('Admin assigns to a chosen employee and the selected worker gets an in-app notification',async()=>{
  const h=harness();await h.click({demo:'admin'});await h.click({adminTask:'J001'});assert.ok(h.html().includes('Assign to an employee'));await h.click({action:'choose-employee',job:'J001'});
  assert.equal(h.run('screen'),'assign-worker');assert.ok(h.html().includes('Available workers'));assert.ok(h.html().includes('All workers'));assert.equal([...h.html().matchAll(/data-assign-worker=/g)].length,4);
- await h.click({assignWorker:'jordan'});assert.equal(h.run('state.jobs[0].worker_id'),'jordan');assert.equal(h.run('screen'),'tasks');assert.ok(h.html().includes('data-admin-task="J001"'));await h.click({demo:'evs'});assert.ok(!h.html().includes('You have been assigned Room 2150.'));await h.change('demo-worker','jordan');assert.match(h.html(),/New assignment/);assert.ok(h.html().includes('You have been assigned Room 2150.'));assert.ok(h.html().includes('data-task="J001"'));assert.equal(h.nodes.get('toast').textContent,'You have been assigned Room 2150.');
+ await h.click({assignWorker:'jordan'});assert.equal(h.run('state.jobs[0].worker_id'),'jordan');assert.equal(h.run('screen'),'tasks');assert.ok(h.html().includes('data-admin-task="J001"'));await enterWorker(h);assert.ok(!h.html().includes('You have been assigned Room 2150.'));await enterWorker(h,'jordan');assert.match(h.html(),/New assignment/);assert.ok(h.html().includes('You have been assigned Room 2150.'));assert.ok(h.html().includes('data-task="J001"'));assert.equal(h.nodes.get('toast').textContent,'You have been assigned Room 2150.');
  await h.click({action:'dismiss-assignments'});assert.ok(!h.html().includes('New assignment'));await h.click({task:'J001'});await start(h);assert.equal(h.run('state.jobs[0].worker_id'),'jordan');assert.ok(!/Maya|Sam|Jordan|Avery/.test(h.html()));
 });
 test('Available employee filter omits active cleaners while All allows queued assignment to them',async()=>{
@@ -420,11 +471,11 @@ test('Available employee filter omits active cleaners while All allows queued as
 });
 test('reassignment moves the notification to the new worker and opening the job acknowledges it',async()=>{
  const h=harness();await h.click({demo:'admin'});await h.click({adminTask:'J001'});await h.click({action:'choose-employee',job:'J001'});await h.click({assignWorker:'sam'});assert.equal(h.run('screen'),'tasks');assert.equal(h.run('selectedTask'),null);await h.click({adminTask:'J001'});assert.ok(h.html().includes('Change assignment'));assert.ok(!h.html().includes('>Assign to an employee</button>'));await h.click({action:'choose-employee',job:'J001'});await h.click({assignWorker:'avery'});
- await h.click({demo:'evs'});await h.change('demo-worker','sam');assert.ok(!h.html().includes('New assignment'));assert.ok(!h.html().includes('data-task="J001"'));await h.change('demo-worker','avery');assert.ok(h.html().includes('New assignment'));await h.click({task:'J001'});await h.click({backTasks:''});assert.ok(!h.html().includes('New assignment'));
+ await enterWorker(h);await enterWorker(h,'sam');assert.ok(!h.html().includes('New assignment'));assert.ok(!h.html().includes('data-task="J001"'));await enterWorker(h,'avery');assert.ok(h.html().includes('New assignment'));await h.click({task:'J001'});await h.click({backTasks:''});assert.ok(!h.html().includes('New assignment'));
 });
 test('Feedback summary honors the exact displayed timeframe, unit and status filters',async()=>{
  const h=harness();await h.click({demo:'admin'});await h.click({adminScreen:'feedback'});await h.click({action:'sample-feedback'});await h.click({viewReport:'R001'});await h.change('report-status','resolved');await h.click({screen:'feedback'});await h.click({feedbackFilter:'resolved'});await h.change('feedback-unit','Pediatrics');await h.change('feedback-timeframe','week');
- const displayed=h.run('JSON.stringify(displayedReports().map(r=>r.id))');assert.equal(displayed,'["R001"]');await h.click({action:'summarize-feedback'});assert.equal(h.run('JSON.stringify(currentFeedbackSummary().report_ids)'),displayed);assert.ok(h.html().includes('This week · Pediatrics · Resolved'));assert.ok(h.html().includes('reusable stethoscopes being discarded'));assert.ok(!h.html().includes('needed supplies being unavailable'));
+ const displayed=h.run('JSON.stringify(displayedFeedback().map(r=>r.id))');assert.equal(displayed,'["R001"]');await h.click({action:'summarize-feedback'});assert.equal(h.run('JSON.stringify(currentFeedbackSummary().report_ids)'),displayed);assert.ok(h.html().includes('This week · Pediatrics · Resolved'));assert.ok(h.html().includes('reusable stethoscopes being discarded'));assert.ok(!h.html().includes('needed supplies being unavailable'));
 });
 test('Feedback Today refreshes at local midnight so summarized reports match the visible list',async()=>{
  const h=harness(Date.parse('2026-05-30T23:59:00-04:00'));h.run('simulation=Domain.transact(simulation,"report",{reporter_role:"nurse",description:"A reported issue."});state=Domain.snapshot(simulation);');await h.click({demo:'admin'});await h.click({adminScreen:'feedback'});await h.change('feedback-timeframe','today');assert.ok(h.html().includes('1 report shown'));h.advance(2*M);h.tick();assert.ok(h.html().includes('0 reports shown'));assert.match(h.html(),/data-action="summarize-feedback" disabled/);
@@ -441,7 +492,7 @@ test('Nurse Report branches and Back preserve the draft and return to the origin
  await h.click({action:'report-back'});assert.equal(h.run('screen'),'report-picker');await h.click({action:'report-back'});assert.equal(h.run('screen'),'report-menu');await h.click({action:'report-back'});assert.equal(h.run('screen'),'requests');assert.equal(h.run('state.reports.length'),0);
 });
 test('EVS Report opens the general/specific menu and returns to the originating view',async()=>{
- const h=harness();await h.click({demo:'evs'});await h.click({action:'begin-report'});assert.equal(h.run('screen'),'report-menu');assert.ok(h.html().includes('Report an issue with a specific job'));await h.click({action:'report-general'});await input(h,'report-description','An EVS concern.');await h.click({action:'report-back'});assert.equal(h.run('screen'),'report-menu');await h.click({action:'report-specific'});assert.equal(h.run('screen'),'report-picker');await h.click({action:'report-back'});await h.click({action:'report-back'});assert.equal(h.run('screen'),'tasks');assert.equal(h.run('role'),'evs');
+ const h=harness();await enterWorker(h);await h.click({action:'begin-report'});assert.equal(h.run('screen'),'report-menu');assert.ok(h.html().includes('Report an issue with a specific job'));await h.click({action:'report-general'});await input(h,'report-description','An EVS concern.');await h.click({action:'report-back'});assert.equal(h.run('screen'),'report-menu');await h.click({action:'report-specific'});assert.equal(h.run('screen'),'report-picker');await h.click({action:'report-back'});await h.click({action:'report-back'});assert.equal(h.run('screen'),'tasks');assert.equal(h.run('role'),'evs');
 });
 
 test('new requests show a clear receipt and a primary return action for the originating Nurse list',async()=>{
@@ -461,8 +512,8 @@ test('EVS header Report never preselects the current task and supports both repo
  await clickHeader();await h.click({action:'report-specific'});await h.click({reportTask:'J002'});await h.submit({description:'An issue with the other job.'},'report-form');assert.equal(h.run('screen'),'task');assert.equal(h.run('selectedTask'),'J001');assert.equal(h.run('state.reports.find(r=>r.id==="R002").job_id'),'J002');assert.equal(h.run('state.jobs[0].status'),'cleaning');
 });
 
-test('Admin exposes Tasks, Feedback and Settings, with the retired Summary routes returning to Tasks',async()=>{
- const h=harness();await h.click({demo:'admin'});assert.deepEqual([...h.html().matchAll(/data-admin-screen="([^"]+)"/g)].map(m=>m[1]),['tasks','feedback','settings']);assert.ok(!h.html().includes('>Summary</button>'));
+test('Admin exposes Jobs, Workers, Feedback and Settings, with retired Summary routes returning to Tasks',async()=>{
+ const h=harness();await h.click({demo:'admin'});assert.deepEqual([...h.html().matchAll(/data-admin-screen="([^"]+)"/g)].map(m=>m[1]),['tasks','workers','feedback','settings']);assert.ok(!h.html().includes('>Summary</button>'));assert.match(h.html(),/data-admin-screen="tasks"[^>]*>Jobs<\/button>/);assert.ok(!h.html().includes('>Tasks</button>'));
  for(const retired of['summary','activity']){await h.click({adminScreen:retired});assert.equal(h.run('screen'),'tasks');assert.ok(!/Load sample performance|Performance|View activity log/.test(h.html()));}
  await h.click({adminScreen:'feedback'});await h.click({action:'sample-feedback'});await h.click({action:'summarize-feedback'});assert.equal(h.run('screen'),'feedback-summary');assert.ok(h.html().includes('reusable stethoscopes'));await h.click({adminScreen:'settings'});assert.ok(h.html().includes('Default floor instructions'));
 });
@@ -504,8 +555,71 @@ test('assignment labels are consistent across roles and the one-step cleaning wo
  const h=harness();h.seed([{room_id:'2150',ppe:['Gloves']},{room_id:'4100'}]);await h.click({demo:'admin'});assert.match(h.html(),/badge queued">Requested/);await h.click({adminTask:'J001'});await h.click({action:'choose-employee',job:'J001'});await h.click({assignWorker:'maya'});assert.equal(h.run('state.jobs[0].status'),'assigned');assert.match(h.html(),/badge assigned">Assigned/);assert.match(h.html(),/badge queued">Requested/);assert.ok(h.html().includes('class="ppe-chip ppe-emphasis">Gloves'));
  await h.click({adminTask:'J001'});assert.match(h.html(),/badge assigned">Assigned/);assert.ok(h.html().includes('class="ppe-chip ppe-emphasis">Gloves'));
  await h.click({demo:'nurse'});assert.ok(h.rooms().includes('aria-label="Room 2150, Assigned"'));assert.match(h.rooms(),/badge assigned">Assigned/);await h.click({room:'2150'});assert.match(h.html(),/badge assigned">Assigned/);assert.ok(!h.html().includes('ppe-emphasis'));await h.click({screen:'requests'});assert.match(h.html(),/badge assigned">Assigned/);await h.click({action:'begin-report',job:'J001'});assert.match(h.html(),/badge assigned">Assigned/);
- await h.click({demo:'evs'});assert.match(h.html(),/badge assigned">Assigned/);assert.ok(h.html().includes('class="ppe-chip ppe-emphasis">Gloves'));await h.click({task:'J001'});assert.match(h.html(),/badge assigned">Assigned/);assert.equal(h.nodes.get('start-job').disabled,true);await h.click({action:'start',job:'J001'});assert.equal(h.run('state.jobs[0].status'),'assigned');await start(h);assert.equal(h.run('state.jobs[0].status'),'cleaning');assert.match(h.html(),/badge cleaning">Cleaning/);await h.click({action:'release-job',job:'J001'});assert.equal(h.run('state.jobs[0].status'),'queued');assert.match(h.html(),/badge queued">Requested/);
+ await enterWorker(h);assert.match(h.html(),/badge assigned">Assigned/);assert.ok(h.html().includes('class="ppe-chip ppe-emphasis">Gloves'));await h.click({task:'J001'});assert.match(h.html(),/badge assigned">Assigned/);assert.equal(h.nodes.get('start-job').disabled,true);await h.click({action:'start',job:'J001'});assert.equal(h.run('state.jobs[0].status'),'assigned');await start(h);assert.equal(h.run('state.jobs[0].status'),'cleaning');assert.match(h.html(),/badge cleaning">Cleaning/);await h.click({action:'release-job',job:'J001'});assert.equal(h.run('state.jobs[0].status'),'queued');assert.match(h.html(),/badge queued">Requested/);
 });
 test('jobs without PPE retain neutral no-PPE text in Worker and Admin views',async()=>{
- const h=harness();await h.click({demo:'evs'});assert.ok(h.html().includes('No PPE required'));assert.ok(!h.html().includes('ppe-emphasis'));await h.click({task:'J001'});assert.ok(h.html().includes('No PPE required'));assert.ok(!h.html().includes('ppe-emphasis'));await h.click({demo:'admin'});assert.ok(!h.html().includes('ppe-emphasis'));await h.click({adminTask:'J001'});assert.ok(h.html().includes('No PPE required'));assert.ok(!h.html().includes('ppe-emphasis'));
+ const h=harness();await enterWorker(h);assert.ok(h.html().includes('No PPE required'));assert.ok(!h.html().includes('ppe-emphasis'));await h.click({task:'J001'});assert.ok(h.html().includes('No PPE required'));assert.ok(!h.html().includes('ppe-emphasis'));await h.click({demo:'admin'});assert.ok(!h.html().includes('ppe-emphasis'));await h.click({adminTask:'J001'});assert.ok(h.html().includes('No PPE required'));assert.ok(!h.html().includes('ppe-emphasis'));
+});
+
+test('estimate dialog requires a dictated or typed reason and preserves unsent inputs after validation errors',async()=>{
+ const h=harness();await worker(h);await h.click({action:'estimate-dialog',job:'J001'});assert.match(modalHtml(h),/<textarea[^>]*id="estimate-reason"[^>]*required/);assert.ok(modalHtml(h).includes('data-dictate="estimate-reason"'));await h.change('estimate-minutes','40');
+ for(const reason of['','   ']){await h.submit({minutes:'40',reason},'estimate-form');assert.ok(modalHtml(h));assert.equal(h.nodes.get('estimate-minutes').value,'40');assert.equal(h.run('state.delays.length'),0);assert.equal(h.run('state.jobs[0].expected_minutes'),null);assert.match(h.nodes.get('form-error').textContent,/Explain why/);}
+ await h.submit({minutes:'40',reason:'Supplies have not arrived.'},'estimate-form');assert.equal(modalHtml(h),'');assert.equal(h.run('state.delays.length'),1);assert.equal(h.run('state.delays[0].reason'),'Supplies have not arrived.');assert.equal(h.run('state.jobs[0].status'),'queued');
+});
+test('live estimate explanations enter Delays with the shared review, filtering and summary workflow',async()=>{
+ const h=harness();await worker(h);await start(h);h.advance(5*M);await h.click({action:'estimate-dialog',job:'J001'});await h.submit({minutes:'30',reason:'Needed supplies were unavailable.'},'estimate-form');await h.click({demo:'admin'});await h.click({adminScreen:'feedback'});assert.ok(h.html().includes('No matching reports.'));assert.ok(h.html().includes('data-feedback-type="reports"'));assert.ok(h.html().includes('data-feedback-type="delays"'));await h.click({feedbackType:'delays'});assert.ok(h.html().includes('Summarize displayed delays'));assert.ok(h.html().includes('data-view-delay="D001"'));assert.ok(h.html().includes('Needed supplies were unavailable.'));assert.ok(h.html().includes('EVS worker 1'));
+ await h.click({viewDelay:'D001'});assert.ok(h.html().includes('Reason for change'));assert.ok(h.html().includes('Previous finish'));assert.ok(h.html().includes('Updated finish'));assert.ok(h.html().includes('06:20, 05/30'));assert.ok(h.html().includes('06:35, 05/30'));assert.ok(h.html().includes('data-admin-task="J001"'));await h.change('report-status','reviewed');assert.equal(h.run('state.delays[0].status'),'reviewed');assert.equal(h.run('state.jobs[0].status'),'cleaning');await h.click({screen:'feedback'});assert.ok(h.html().includes('No matching delays.'));await h.click({feedbackFilter:'reviewed'});assert.ok(h.html().includes('data-view-delay="D001"'));await h.click({action:'summarize-feedback'});assert.ok(h.html().includes('1 displayed estimate change'));assert.ok(h.html().includes('(Simulated; no AI model currently connected)'));assert.ok(h.html().includes('Needed supplies were unavailable.'));assert.equal(h.run('currentFeedbackSummary().type'),'delays');assert.equal(h.run('JSON.stringify(currentFeedbackSummary().item_ids)'),'["D001"]');await openSummaryGroup(h,'D001');await h.click({viewDelay:'D001'});assert.match(h.html(),/data-screen="feedback-group"/);await h.click({screen:'feedback-group'});await h.click({screen:'feedback-summary'});assert.ok(h.html().includes('Needed supplies were unavailable.'));
+});
+test('Reports and Delays samples stay separate and summaries use only displayed changes',async()=>{
+ const h=harness();await h.click({demo:'admin'});await h.click({adminScreen:'feedback'});await h.click({action:'sample-feedback'});await h.click({feedbackType:'delays'});assert.ok(h.html().includes('No matching delays.'));assert.ok(h.html().includes('Load sample delays'));await h.click({action:'sample-delays'});assert.ok(h.html().includes('9 estimate changes shown'));assert.ok(!h.html().includes('Load sample delays'));assert.equal(h.run('state.jobs.length'),1);assert.equal(h.run('state.reports.length'),5);assert.equal(h.run('state.delays.length'),10);
+ await h.change('feedback-unit','Pediatrics');await h.click({viewDelay:'D001'});await h.change('report-status','resolved');await h.click({screen:'feedback'});await h.click({feedbackFilter:'resolved'});await h.click({action:'summarize-feedback'});assert.equal(h.run('JSON.stringify(currentFeedbackSummary().item_ids)'),'["D001"]');assert.ok(h.html().includes('Cleaning was delayed because required supplies were unavailable.'));assert.ok(!h.html().includes('reusable stethoscopes being discarded'));assert.ok(!h.html().includes('data-view-report='));await openSummaryGroup(h,'D001');assert.ok(h.html().includes('data-view-delay="D001"'));assert.equal(h.run('state.reports.find(r=>r.id==="R001").status'),'open');
+ await h.click({screen:'feedback'});await h.click({feedbackType:'reports'});await h.click({feedbackFilter:'open'});assert.ok(h.html().includes('data-view-report="R001"'));assert.ok(!h.html().includes('data-view-delay='));
+});
+test('reduced estimates remain clearly described and delay reason text is escaped throughout',async()=>{
+ const h=harness();await worker(h);await start(h);h.advance(5*M);await h.click({action:'estimate-dialog',job:'J001'});await h.submit({minutes:'10',reason:'Only final checks remain. <img src=x onerror=alert(1)>'},'estimate-form');await h.click({demo:'admin'});await h.click({adminScreen:'feedback'});await h.click({feedbackType:'delays'});assert.ok(h.html().includes('Estimate reduced'));assert.ok(h.html().includes('&lt;img'));assert.ok(!h.html().includes('<img src=x'));await h.click({action:'summarize-feedback'});assert.ok(h.html().includes('Only final checks remain.'));assert.ok(h.html().includes('&lt;img'));assert.ok(!h.html().includes('<img src=x'));await h.click({viewDelay:'D001'});assert.ok(h.html().includes('&lt;img'));assert.ok(!h.html().includes('<img src=x'));
+});
+test('floor filtering changes only room choices and preserves the unsent cleaning request',async()=>{
+ const h=harness();await h.click({demo:'nurse'});await h.click({room:'4127'});assert.equal(h.nodes.get('request-floor').value,'4');assert.equal(h.nodes.get('request-room').value,'4127');const note=h.nodes.get('nurse-note'),availability=h.nodes.get('availability-option'),date=h.nodes.get('available-from'),form=h.nodes.get('request-form');note.value='Retain the monitor.';await h.change('availability-option','custom');date.value='2026-05-30T07:00';h.content.scrollTop=75;
+ await h.change('request-floor','2');assert.equal(h.nodes.get('request-room').value,'');assert.ok(h.nodes.get('request-room').innerHTML.includes('Select a room'));assert.ok(h.nodes.get('request-room').innerHTML.includes('2151'));assert.ok(!h.nodes.get('request-room').innerHTML.includes('2150'));assert.ok(!h.nodes.get('request-room').innerHTML.includes('4100'));assert.equal(h.nodes.get('nurse-note'),note);assert.equal(note.value,'Retain the monitor.');assert.equal(h.nodes.get('availability-option'),availability);assert.equal(availability.value,'custom');assert.equal(h.nodes.get('available-from'),date);assert.equal(date.value,'2026-05-30T07:00');assert.equal(h.nodes.get('request-form'),form);assert.equal(h.content.scrollTop,75);
+ await h.change('request-room','2151');await h.change('request-floor','all');assert.equal(h.nodes.get('request-room').value,'2151');await h.submit(requestFields({room_id:'2151',notes:note.value,availability_option:'custom',available_from:date.value,ppe:['Gloves']}));assert.equal(h.run('state.jobs[1].room_id'),'2151');assert.equal(h.run('state.jobs[1].notes'),'Retain the monitor.');assert.equal(h.run('state.jobs[1].available_from'),T+60*M);
+});
+test('fresh request buttons start with all floors and existing-request editing locks both location fields',async()=>{
+ const h=harness();await h.click({demo:'nurse'});await h.click({room:'4127'});assert.equal(h.nodes.get('request-floor').value,'4');await h.click({screen:'rooms'});await h.click({action:'new-request'});assert.equal(h.nodes.get('request-floor').value,'all');assert.ok(h.html().includes('2151 · Pediatrics'));assert.ok(h.html().includes('4100 · Cardiology'));await h.click({screen:'rooms'});await h.click({room:'2150'});await h.click({action:'edit-request',job:'J001'});assert.equal(h.nodes.get('request-floor').value,'2');assert.equal(h.nodes.get('request-floor').disabled,true);assert.equal(h.nodes.get('request-room').disabled,true);assert.equal(h.nodes.get('request-room').value,'2150');
+});
+test('a floor with no free rooms shows an empty choice without silently retaining a room on another floor',async()=>{
+ const h=harness();h.seed(Array.from({length:21},(_,i)=>({room_id:String(2150+i)})));await h.click({demo:'nurse'});await h.click({action:'new-request'});await h.change('request-floor','2');assert.equal(h.nodes.get('request-room').value,'');assert.ok(h.nodes.get('request-room').innerHTML.includes('No rooms available'));const note=h.nodes.get('nurse-note');note.value='Keep this draft.';await h.submit(requestFields({room_id:'',notes:note.value}));assert.equal(h.run('screen'),'form');assert.equal(h.run('state.jobs.length'),21);assert.equal(note.value,'Keep this draft.');await h.change('request-floor','4');assert.ok(h.nodes.get('request-room').innerHTML.includes('4100'));await h.change('request-room','4100');await h.submit(requestFields({room_id:'4100',notes:note.value}));assert.equal(h.run('state.jobs.length'),22);assert.equal(h.run('state.jobs[21].room_id'),'4100');
+});
+
+test('Delay cards, details and summaries show explanations rather than inferred categories',async()=>{
+ const h=harness();await h.click({demo:'admin'});await h.click({adminScreen:'feedback'});await h.click({feedbackType:'delays'});await h.click({action:'sample-delays'});assert.ok(h.html().includes('Additional areas need cleaning before the room can be released.'));assert.ok(!h.html().includes('Other ·'));await h.click({viewDelay:'D003'});assert.ok(h.html().includes('Reason for change'));assert.ok(!h.html().includes('<dt>Topic</dt>'));await h.click({screen:'feedback'});await h.click({action:'summarize-feedback'});assert.ok(h.html().includes('Oncology: Additional areas needed cleaning before the room could be released.'));assert.ok(!/other reasons|1 extended the estimate|1 set an open-ended/.test(h.html()));assert.ok(h.html().includes('(Simulated; no AI model currently connected)'));await openSummaryGroup(h,'D003');assert.ok(h.html().includes('data-view-delay="D003"'));
+});
+
+test('each report summary group opens only its own source reports and supports detail navigation',async()=>{
+ const h=harness();await sampleSummary(h);assert.equal([...h.html().matchAll(/data-summary-group=/g)].length,h.run('currentFeedbackSummary().groups.length'));assert.ok(h.html().includes('View 2 reports'));assert.ok(!h.html().includes('data-view-report='));
+ await openSummaryGroup(h,'R001');assert.deepEqual([...h.html().matchAll(/data-view-report="([^"]+)"/g)].map(m=>m[1]),['R001','R002']);assert.ok(!h.html().includes('data-view-report="R003"'));assert.match(h.html(),/data-screen="feedback-summary"/);assert.match(h.html(),/data-admin-screen="feedback" class="selected"/);
+ await h.click({viewReport:'R002'});assert.equal(h.run('screen'),'feedback-report');assert.match(h.html(),/data-screen="feedback-group"/);await h.click({screen:'feedback-group'});assert.equal(h.run('screen'),'feedback-group');await h.click({screen:'feedback-summary'});assert.equal(h.run('screen'),'feedback-summary');
+});
+test('source list status controls keep reviewed sources visible and sync with source details',async()=>{
+ const h=harness();await sampleSummary(h);const text=h.run('JSON.stringify(currentFeedbackSummary().paragraphs)');await openSummaryGroup(h,'R001');await h.change('summary-status-R001','reviewed');
+ assert.equal(h.run('state.reports.find(r=>r.id==="R001").status'),'reviewed');assert.equal(h.nodes.get('summary-status-R001').value,'reviewed');assert.equal(h.document.activeElement,h.nodes.get('summary-status-R001'));assert.ok(h.html().includes('1 open · 1 reviewed'));assert.ok(h.html().includes('data-view-report="R001"'));
+ await h.click({viewReport:'R001'});assert.equal(h.nodes.get('report-status').value,'reviewed');await h.change('report-status','resolved');await h.click({screen:'feedback-group'});assert.equal(h.nodes.get('summary-status-R001').value,'resolved');assert.ok(h.html().includes('1 open · 1 resolved'));await h.click({screen:'feedback-summary'});assert.equal(h.run('JSON.stringify(currentFeedbackSummary().paragraphs)'),text);assert.ok(h.html().includes('1 open · 1 resolved'));
+});
+test('group actions review and resolve only those reports without reopening resolved sources',async()=>{
+ const h=harness();await sampleSummary(h);await openSummaryGroup(h,'R001');await h.change('summary-status-R001','resolved');await h.click({action:'review-summary-group',status:'reviewed'});
+ assert.equal(h.run('state.reports.find(r=>r.id==="R001").status'),'resolved');assert.equal(h.run('state.reports.find(r=>r.id==="R002").status'),'reviewed');assert.match(h.html(),/data-status="reviewed" disabled/);assert.equal(h.run('state.reports.find(r=>r.id==="R003").status'),'open');
+ await h.click({action:'review-summary-group',status:'resolved'});assert.ok(h.html().includes('2 resolved'));assert.match(h.html(),/data-status="resolved" disabled/);await h.click({screen:'feedback-summary'});assert.ok(h.html().includes('2 resolved'));await openSummaryGroup(h,'R001');assert.ok(h.html().includes('data-view-report="R002"'));
+ await h.click({screen:'feedback-summary'});await h.click({screen:'feedback'});assert.ok(!h.html().includes('data-view-report="R001"'));assert.ok(!h.html().includes('data-view-report="R002"'));assert.ok(h.html().includes('data-view-report="R003"'));
+});
+test('delay summary groups expose the right sources and support individual and group review',async()=>{
+ const h=harness();await h.click({demo:'admin'});await h.click({adminScreen:'feedback'});await h.click({action:'sample-feedback'});await h.click({feedbackType:'delays'});await h.click({action:'sample-delays'});await h.click({action:'summarize-feedback'});await openSummaryGroup(h,'D002');
+ assert.deepEqual(new Set([...h.html().matchAll(/data-view-delay="([^"]+)"/g)].map(m=>m[1])),new Set(['D002','D006','D010']));assert.ok(!h.html().includes('data-view-report='));assert.ok(!h.html().includes('data-view-delay="D001"'));assert.ok(h.html().includes('Source delays'));
+ await h.change('summary-status-D006','reviewed');await h.click({viewDelay:'D006'});assert.ok(h.html().includes('During cleaning'));assert.ok(h.html().includes('Previous finish'));assert.equal(h.nodes.get('report-status').value,'reviewed');assert.match(h.html(),/data-screen="feedback-group"/);await h.click({screen:'feedback-group'});await h.click({action:'review-summary-group',status:'resolved'});
+ for(const id of['D002','D006','D010'])assert.equal(h.run(`state.delays.find(r=>r.id==="${id}").status`),'resolved');assert.equal(h.run('state.delays.find(r=>r.id==="D001").status'),'open');assert.equal(h.run('state.reports.find(r=>r.id==="R001").status'),'open');await h.click({screen:'feedback-summary'});assert.ok(h.html().includes('3 resolved'));await h.click({screen:'feedback'});assert.equal(h.run('feedbackType'),'delays');assert.ok(!h.html().includes('data-view-delay="D006"'));assert.ok(h.html().includes('data-view-delay="D001"'));
+});
+test('new matching reports do not enter a summary group generated before they existed',async()=>{
+ const h=harness();await sampleSummary(h);h.run('simulation=Domain.transact(simulation,"report",{reporter_role:"nurse",unit:"Pediatrics",description:"Another discarded stethoscope."});state=Domain.snapshot(simulation);');await openSummaryGroup(h,'R001');
+ assert.ok(h.html().includes('data-view-report="R002"'));assert.ok(!h.html().includes('data-view-report="R006"'));await h.click({action:'review-summary-group',status:'resolved'});assert.equal(h.run('state.reports.find(r=>r.id==="R006").status'),'open');
+});
+test('free-form content stays escaped through summary groups and source review cards',async()=>{
+ const h=harness();h.run('simulation=Domain.transact(simulation,"report",{reporter_role:"nurse",description:"<img src=x onerror=alert(1)>"});state=Domain.snapshot(simulation);');await h.click({demo:'admin'});await h.click({adminScreen:'feedback'});await h.click({action:'summarize-feedback'});await openSummaryGroup(h,'R001');assert.ok(h.html().includes('&lt;img'));assert.ok(!h.html().includes('<img src=x'));await h.change('summary-status-R001','reviewed');assert.ok(!h.html().includes('<img src=x'));
 });

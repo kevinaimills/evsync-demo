@@ -144,3 +144,11 @@ html[data-colour-scheme="bold"] .confirmation-priority { border-color:#edb5a8; }
 html[data-colour-scheme="bold"] .badge.assigned { color:var(--bold-blue-ink); background:var(--bold-blue-soft); box-shadow:inset 0 0 0 1px #c3d3f1; }
 html[data-colour-scheme="bold"] .room-card:has(.badge.assigned) { border-color:#c7d6ef; box-shadow:inset 3px 0 0 #8fa8dd,0 3px 12px var(--bold-shadow); }
 html[data-colour-scheme="bold"] .ppe-chip.ppe-emphasis { color:#943d50; background:#fff0f3; border-color:#e7bdc7; }
+
+html[data-colour-scheme="bold"] .feedback-type-tabs button { background:transparent; border-bottom-color:transparent; color:var(--muted); }
+html[data-colour-scheme="bold"] .feedback-type-tabs button.selected { color:var(--bold-blue-ink); border-bottom-color:var(--bold-blue); }
+
+html[data-colour-scheme="bold"] .summary-group-card,
+html[data-colour-scheme="bold"] .summary-source-card { background:white; border-color:var(--bold-border); box-shadow:0 3px 12px var(--bold-shadow); }
+html[data-colour-scheme="bold"] .summary-group-card:hover { background:#f7faff; border-color:#9eb7de; }
+html[data-colour-scheme="bold"] .summary-source-card .feedback-card { border:0; box-shadow:none; }
