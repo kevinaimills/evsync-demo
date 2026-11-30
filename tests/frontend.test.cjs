@@ -63,11 +63,67 @@ async function enterWorker(h,workerId=h.run('state.settings.user_worker_id'),sco
  await h.click({action:'main-menu'});await h.click({demo:'evs'});await h.click({demoWorker:workerId});
  if(scope==='all')await h.change('task-scope','all');
 }
+async function enterNurse(h,nurseId=h.run('state.settings.nurse_id'),scope='all'){
+ await h.click({action:'main-menu'});await h.click({demo:'nurse'});await h.click({demoNurse:nurseId});
+ if(scope==='all')await h.change('unit-filter','all');
+}
 async function worker(h,id='J001'){await enterWorker(h);await h.click({task:id});}
 async function start(h,id='J001'){await h.change('ppe-confirmed',true);await h.click({action:'start',job:id});}
 
 const requestFields=(extra={})=>{const data={room_id:'4100',cleaning_class:'basic',priority:'routine',ppe:[],notes:'',availability_option:'now',...extra};if(extra.availability_mode)data.availability_option=extra.availability_mode==='later'?'custom':'now';delete data.availability_mode;return data;};
 const actionArea=h=>h.html().slice(h.html().indexOf('worker-action-area'));
+
+test('the Nurse floor dropdown lists five choices and each unit filters its rooms',async()=>{
+ const h=harness();await enterNurse(h,'nurse-demo','mine');assert.deepEqual([...h.html().matchAll(/<option value="([^"]+)"/g)].map(m=>m[1]),['mine','all','Cardiology','Oncology','Pediatrics']);const before=h.run('JSON.stringify(simulation)');
+ for(const[floor,first,last]of[['Cardiology',4100,4120],['Oncology',4121,4140],['Pediatrics',2150,2170]]){
+  await h.change('unit-filter',floor);assert.deepEqual([...h.rooms().matchAll(/data-room="(\d+)"/g)].map(m=>Number(m[1])).sort((a,b)=>a-b),Array.from({length:last-first+1},(_,i)=>first+i));assert.equal(h.nodes.get('unit-filter').value,floor);
+ }
+ assert.equal(h.run('JSON.stringify(simulation)'),before);assert.equal(h.run('state.settings.nurse_id'),'nurse-demo');await h.click({screen:'requests'});assert.ok(h.html().includes('My Requests'));assert.ok(!h.html().includes('My requests'));
+});
+test('the EVS floor dropdown filters each named unit and retains the selection after Back',async()=>{
+ const h=harness();h.seed([{room_id:'4100'},{room_id:'4127'},{room_id:'2150'}]);await enterWorker(h,'maya','mine');assert.deepEqual([...h.html().matchAll(/<option value="([^"]+)"/g)].map(m=>m[1]),['mine','all','Cardiology','Oncology','Pediatrics']);
+ for(const[floor,id]of[['Cardiology','J001'],['Oncology','J002'],['Pediatrics','J003']]){
+  await h.change('task-scope',floor);assert.deepEqual([...h.html().matchAll(/data-task="([^"]+)"/g)].map(m=>m[1]),[id]);await h.click({task:id});await h.click({backTasks:''});assert.equal(h.nodes.get('task-scope').value,floor);
+ }
+ assert.equal(h.run('selectedWorker'),'maya');assert.equal(h.run('state.workers[0].assigned_floor'),'Cardiology');h.seed([{room_id:'4100'}]);await h.change('task-scope','Oncology');assert.ok(h.html().includes('No tasks for Oncology.'));
+});
+
+test('Nurse Demo opens a three-person chooser with current floors and a Back button',async()=>{
+ const h=harness(),before=h.run('JSON.stringify(simulation)');await h.click({demo:'nurse'});assert.equal(h.run('role'),'menu');assert.equal(h.run('screen'),'nurse-picker');assert.ok(h.html().includes('Which nurse are you?'));
+ assert.deepEqual([...h.html().matchAll(/data-demo-nurse="([^"]+)"/g)].map(m=>m[1]),['nurse-demo','nurse-2','nurse-3']);for(const text of['Nurse 1 (Pediatrics)','Nurse 2 (Cardiology)','Nurse 3 (Oncology)'])assert.ok(h.html().includes(text));
+ assert.match(h.html(),/class="back-button" data-action="main-menu"/);await h.click({action:'main-menu'});assert.equal(h.run('screen'),'menu');assert.equal(h.run('JSON.stringify(simulation)'),before);
+});
+test('nurses default to My Floors and Show All changes scope without changing identity',async()=>{
+ const h=harness();await enterNurse(h,'nurse-2','mine');assert.equal(h.run('role'),'nurse');assert.equal(h.run('state.settings.nurse_id'),'nurse-2');assert.equal(h.nodes.get('unit-filter').value,'mine');assert.ok(h.html().includes('Nurse 2 · Cardiology'));
+ assert.equal([...h.rooms().matchAll(/class="room-card"/g)].length,21);assert.ok(h.rooms().includes('Room 4100'));assert.ok(!h.rooms().includes('Room 2150'));assert.ok(!h.rooms().includes('Room 4121'));const before=h.run('JSON.stringify(simulation)');
+ await h.change('unit-filter','all');assert.equal([...h.rooms().matchAll(/class="room-card"/g)].length,62);assert.equal(h.run('JSON.stringify(simulation)'),before);await h.change('unit-filter','mine');assert.equal([...h.rooms().matchAll(/class="room-card"/g)].length,21);
+ await enterNurse(h,'nurse-3','mine');assert.equal([...h.rooms().matchAll(/class="room-card"/g)].length,20);assert.ok(h.rooms().includes('Room 4121'));assert.ok(h.html().includes('Nurse 3 · Oncology'));
+});
+test('Staff has EVS Workers and Nurses tabs with independent floor assignment workflows',async()=>{
+ const h=harness();await h.click({demo:'admin'});assert.match(h.html(),/data-admin-screen="workers"[^>]*>Staff<\/button>/);await h.click({adminScreen:'workers'});assert.ok(h.html().includes('Floor assignments'));assert.ok(h.html().includes('>EVS Workers</button>'));assert.ok(h.html().includes('>Nurses</button>'));assert.equal([...h.html().matchAll(/data-worker-profile=/g)].length,4);
+ const workers=h.run('JSON.stringify(state.workers)');await h.click({staffType:'nurses'});assert.equal([...h.html().matchAll(/data-nurse-profile=/g)].length,3);assert.ok(!h.html().includes('data-worker-profile='));await h.click({nurseProfile:'nurse-2'});assert.equal(h.run('screen'),'nurse-profile');assert.match(h.html(),/data-screen="workers"/);assert.equal(h.nodes.get('nurse-floor').value,'Cardiology');
+ assert.deepEqual([...h.html().matchAll(/<option value="([^"]+)"/g)].map(m=>m[1]),['Cardiology','Oncology','Pediatrics']);await h.change('nurse-floor','Pediatrics');assert.equal(h.nodes.get('toast').textContent,'Floor assignment saved');assert.equal(h.run('state.nurses[1].assigned_floor'),'Pediatrics');assert.equal(h.run('JSON.stringify(state.workers)'),workers);
+ await h.click({screen:'workers'});assert.match(h.html(),/data-staff-type="nurses" aria-pressed="true"/);assert.match(h.html(),/data-nurse-profile="nurse-2"[^>]*><span><strong>Nurse 2<\/strong><small>Pediatrics/);await h.click({staffType:'evs'});assert.equal([...h.html().matchAll(/data-worker-profile=/g)].length,4);
+ await h.click({action:'main-menu'});await h.click({demo:'nurse'});assert.ok(h.html().includes('Nurse 2 (Pediatrics)'));await h.click({demoNurse:'nurse-2'});assert.ok(h.rooms().includes('Room 2150'));assert.ok(!h.rooms().includes('Room 4100'));
+});
+test('each nurse sees their own requested and completed work after switching demos',async()=>{
+ const h=harness();await enterNurse(h,'nurse-2','mine');await h.click({room:'4100'});await h.submit(requestFields({room_id:'4100'}));assert.equal(h.run('state.jobs[1].requester_id'),'nurse-2');await h.click({screen:'requests'});assert.ok(h.html().includes('Room 4100'));assert.ok(!h.html().includes('Room 2150'));
+ await enterNurse(h,'nurse-3','mine');await h.click({room:'4127'});await h.submit(requestFields({room_id:'4127'}));await h.click({screen:'requests'});assert.ok(h.html().includes('Room 4127'));assert.ok(!h.html().includes('Room 4100'));
+ await worker(h,'J002');await start(h,'J002');await h.click({action:'complete-job',job:'J002'});await enterNurse(h,'nurse-2','mine');await h.click({screen:'requests'});await h.click({requestTab:'completed'});assert.ok(h.html().includes('Room 4100'));assert.ok(!h.html().includes('Room 4127'));
+ await enterNurse(h,'nurse-3','mine');await h.click({screen:'requests'});assert.ok(h.html().includes('Room 4127'));await h.click({requestTab:'completed'});assert.ok(h.html().includes('No completed requests.'));
+});
+test('a nurse floor change updates My Floors while existing requests keep their owner',async()=>{
+ const h=harness();await enterNurse(h,'nurse-2','mine');await h.click({room:'4100'});await h.submit(requestFields({room_id:'4100'}));await h.click({demo:'admin'});await h.click({adminScreen:'workers'});await h.click({staffType:'nurses'});await h.click({nurseProfile:'nurse-2'});await h.change('nurse-floor','Pediatrics');
+ await enterNurse(h,'nurse-2','mine');assert.ok(h.rooms().includes('Room 2150'));assert.ok(!h.rooms().includes('Room 4100'));await h.click({screen:'requests'});assert.ok(h.html().includes('Room 4100'));assert.equal(h.run('state.jobs[1].requester_id'),'nurse-2');assert.ok(h.html().includes('Nurse 2 · Pediatrics'));
+});
+test('nurse reports record the chosen nurse and remain correctly attributed in Admin Feedback',async()=>{
+ const h=harness();await enterNurse(h,'nurse-2','mine');await h.click({action:'begin-report'});await h.click({action:'report-general'});await h.submit({unit:'Cardiology',description:'A Cardiology issue.'},'report-form');assert.equal(h.run('state.reports.find(r=>r.id==="R001").reporter_name'),'Nurse 2');
+ await enterNurse(h,'nurse-3','mine');await h.click({action:'begin-report'});await h.click({action:'report-general'});await h.submit({unit:'Oncology',description:'An Oncology issue.'},'report-form');assert.equal(h.run('state.reports.find(r=>r.id==="R002").reporter_name'),'Nurse 3');await h.click({demo:'admin'});await h.click({adminScreen:'feedback'});await h.click({viewReport:'R001'});assert.ok(h.html().includes('Nurse 2 (Nurse)'));await h.click({screen:'feedback'});await h.click({viewReport:'R002'});assert.ok(h.html().includes('Nurse 3 (Nurse)'));
+});
+test('choosing another nurse clears stale room searches and restores My Floors',async()=>{
+ const h=harness();await enterNurse(h,'nurse-demo');h.nodes.get('room-search').value='2150';await h.listeners.input({target:h.nodes.get('room-search')});await h.click({filter:'requested'});assert.equal([...h.rooms().matchAll(/class="room-card"/g)].length,1);
+ await enterNurse(h,'nurse-2','mine');assert.equal(h.nodes.get('room-search').value,'');assert.equal(h.run('statusFilter'),'all');assert.equal(h.nodes.get('unit-filter').value,'mine');assert.equal([...h.rooms().matchAll(/class="room-card"/g)].length,21);
+});
 
 test('EVS demo entry first asks which worker, with current floor labels and Back',async()=>{
  const h=harness(),before=h.run('JSON.stringify(state.jobs)');await h.click({demo:'evs'});
@@ -79,7 +135,7 @@ test('EVS demo entry first asks which worker, with current floor labels and Back
 test('choosing a worker opens My Floors by default, replacing the identity dropdown',async()=>{
  const h=harness();await enterWorker(h,'jordan','mine');assert.equal(h.run('role'),'evs');assert.equal(h.run('selectedWorker'),'jordan');assert.equal(h.run('state.settings.user_worker_id'),'jordan');
  assert.equal(h.nodes.get('task-scope').value,'mine');assert.ok(h.html().includes('EVS worker 3 · Pediatrics'));assert.ok(h.html().includes('data-task="J001"'));assert.ok(!h.html().includes('id="demo-worker"'));
- assert.deepEqual([...h.html().matchAll(/<option value="([^"]+)"/g)].map(m=>m[1]),['mine','all']);
+ assert.deepEqual([...h.html().matchAll(/<option value="([^"]+)"/g)].map(m=>m[1]),['mine','all','Cardiology','Oncology','Pediatrics']);
 });
 test('My Floors and Show All switch queue scope without changing employee or task data',async()=>{
  const h=harness();h.seed([{room_id:'4100'},{room_id:'2150',priority:'urgent'},{room_id:'4127'}]);await enterWorker(h,'maya','mine');
@@ -87,7 +143,7 @@ test('My Floors and Show All switch queue scope without changing employee or tas
  await h.change('task-scope','all');assert.equal(h.run('selectedWorker'),'maya');assert.equal([...h.html().matchAll(/data-task=/g)].length,3);assert.ok(h.html().indexOf('data-task="J002"')<h.html().indexOf('data-task="J001"'));assert.equal(h.run('JSON.stringify(simulation)'),before);
  await h.click({task:'J002'});await h.click({backTasks:''});assert.equal(h.nodes.get('task-scope').value,'all');await h.change('task-scope','mine');assert.ok(!h.html().includes('data-task="J002"'));
 });
-test('Admin Workers edits a floor and the updated label and queue appear on demo entry',async()=>{
+test('Admin Staff edits an EVS floor and the updated label and queue appear on demo entry',async()=>{
  const h=harness();await h.click({demo:'admin'});await h.click({adminScreen:'workers'});
  assert.equal([...h.html().matchAll(/data-worker-profile=/g)].length,4);assert.match(h.html(),/data-admin-screen="workers" class="selected" aria-current="page"/);
  await h.click({workerProfile:'maya'});assert.equal(h.run('screen'),'worker-profile');assert.match(h.html(),/class="back-button" data-screen="workers"/);assert.equal(h.nodes.get('worker-floor').value,'Cardiology');
@@ -114,42 +170,42 @@ test('empty floor scope explains Show All and a floor change preserves other emp
 test('initial menu and single demo request retain the 62-room local-only setup',async()=>{
  const h=harness();for(const text of['Nurse Demo','EVS Worker Demo','EVS Admin Demo'])assert.ok(h.html().includes(text));
  assert.equal(h.run('state.jobs.length'),1);assert.equal(h.run('state.jobs[0].room_id'),'2150');assert.equal(h.run('state.settings.automatic_assignment'),false);
- await h.click({demo:'nurse'});assert.equal([...h.rooms().matchAll(/class="room-card"/g)].length,62);assert.ok(!/Unknown|Occupied|Vacant|Ready|As of/.test(h.rooms()));
+ await enterNurse(h);assert.equal([...h.rooms().matchAll(/class="room-card"/g)].length,62);assert.ok(!/Unknown|Occupied|Vacant|Ready|As of/.test(h.rooms()));
 });
 test('Nurse Rooms and Requests have styled icon headings',async()=>{
- const h=harness();await h.click({demo:'nurse'});assert.match(h.html(),/class="screen-title"><span class="title-mark"/);assert.ok(h.html().includes('<span>Rooms</span>'));
- await h.click({screen:'requests'});assert.ok(h.html().includes('<span>My requests</span>'));assert.ok(h.html().includes('class="title-mark"'));
+ const h=harness();await enterNurse(h);assert.match(h.html(),/class="screen-title"><span class="title-mark"/);assert.ok(h.html().includes('<span>Rooms</span>'));
+ await h.click({screen:'requests'});assert.ok(h.html().includes('<span>My Requests</span>'));assert.ok(h.html().includes('class="title-mark"'));
 });
 test('an inactive room opens its preselected request form directly',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({room:'4127'});
+ const h=harness();await enterNurse(h);await h.click({room:'4127'});
  assert.equal(h.run('screen'),'form');assert.equal(h.nodes.get('request-room').value,'4127');assert.ok(h.html().includes('Request cleaning'));
  assert.ok(h.html().includes('Send request'));assert.ok(!h.html().includes('No active cleaning request'));
  await h.submit(requestFields({room_id:'4127'}));assert.equal(h.run('screen'),'detail');assert.equal(h.run('state.jobs[1].room_id'),'4127');
 });
 test('active rooms still open details with Edit and Cancel',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({room:'2150'});assert.equal(h.run('screen'),'detail');
+ const h=harness();await enterNurse(h);await h.click({room:'2150'});assert.equal(h.run('screen'),'detail');
  assert.match(h.html(),/paired-actions">.*>Edit<\/button>.*>Cancel<\/button>/);assert.ok(h.html().includes('data-action="edit-request"'));
 });
 test('Back returns to the originating Nurse list and Edit returns to active details',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({screen:'requests'});await h.click({room:'2150'});
+ const h=harness();await enterNurse(h);await h.click({screen:'requests'});await h.click({room:'2150'});
  assert.match(h.html(),/class="back-button" data-screen="requests"/);await h.click({action:'edit-request',job:'J001'});assert.match(h.html(),/data-screen="detail"/);
  await h.click({screen:'detail'});await h.click({screen:'requests'});assert.equal(h.run('screen'),'requests');
  await h.click({screen:'rooms'});await h.click({room:'4100'});assert.match(h.html(),/class="back-button" data-screen="rooms"/);
 });
 test('a Cleaned room opens a new form without changing its historical timestamp',async()=>{
  const h=harness();await worker(h);await start(h);h.advance(14*M);await h.click({action:'complete-job',job:'J001'});
- await h.click({demo:'nurse'});assert.ok(h.rooms().includes('Cleaned 05/30/26, 06:14'));await h.click({room:'2150'});
+ await enterNurse(h);assert.ok(h.rooms().includes('Cleaned 05/30/26, 06:14'));await h.click({room:'2150'});
  assert.equal(h.run('screen'),'form');assert.equal(h.nodes.get('request-room').value,'2150');assert.equal(h.run('state.jobs.length'),1);
  await h.click({screen:'rooms'});assert.ok(h.rooms().includes('Cleaned 05/30/26, 06:14'));
 });
 test('Nurse cancellation asks for confirmation, then returns to the list',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({room:'2150'});await h.click({action:'cancel-request',job:'J001'});
+ const h=harness();await enterNurse(h);await h.click({room:'2150'});await h.click({action:'cancel-request',job:'J001'});
  assert.equal(h.run('state.jobs[0].status'),'queued');await h.click({action:'close-modal'});assert.equal(h.run('state.jobs[0].status'),'queued');
  await h.click({action:'cancel-request',job:'J001'});await h.click({action:'confirm-cancel',job:'J001'});
  assert.equal(h.run('screen'),'rooms');assert.equal(h.run('state.jobs[0].status'),'cancelled');await h.click({room:'2150'});assert.equal(h.run('screen'),'form');
 });
 test('the request form uses clear questions, Basic/Extra choices, and one notes field',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({room:'4100'});
+ const h=harness();await enterNurse(h);await h.click({room:'4100'});
  for(const text of['Which room?','When will the room be available?','How much cleaning is required?','How urgent is this request?','What PPE is required?','Any additional instructions?','Basic','Extra','20 min','30 min'])assert.ok(h.html().includes(text),text);
  assert.equal([...h.html().matchAll(/name="cleaning_class"/g)].length,2);assert.equal([...h.html().matchAll(/<textarea/g)].length,1);
  assert.ok(!/Enhanced|Specialist|Standard|Equipment instructions|Use floor defaults/.test(h.html()));assert.ok(!h.html().includes('<details'));
@@ -169,7 +225,7 @@ test('worker Cancel restores a single start button and keeps the request availab
 test('Mark as done records actual completion and removes the task from the worker list',async()=>{
  const h=harness();await worker(h);await start(h);h.advance(14*M);await h.click({action:'complete-job',job:'J001'});
  assert.equal(h.run('screen'),'tasks');assert.ok(!h.html().includes('data-task="J001"'));assert.equal(h.run('state.jobs[0].completed_at'),T+14*M);
- await h.click({demo:'nurse'});assert.ok(h.rooms().includes('Cleaned'));assert.ok(h.rooms().includes('Cleaned 05/30/26, 06:14'));assert.ok(!h.rooms().includes('Ready'));
+ await enterNurse(h);assert.ok(h.rooms().includes('Cleaned'));assert.ok(h.rooms().includes('Cleaned 05/30/26, 06:14'));assert.ok(!h.rooms().includes('Ready'));
 });
 test('an Admin-assigned task still presents just Start cleaning now to the worker',async()=>{
  const h=harness();await h.click({demo:'admin'});await h.click({adminTask:'J001'});await h.click({action:'choose-employee',job:'J001'});await h.click({assignWorker:'maya'});
@@ -177,35 +233,35 @@ test('an Admin-assigned task still presents just Start cleaning now to the worke
  assert.ok(actionArea(h).includes('Start cleaning now'));await start(h);assert.equal(h.run('state.jobs[0].status'),'cleaning');
 });
 test('Now defaults on; Later has only one availability date/time input',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({room:'4100'});
+ const h=harness();await enterNurse(h);await h.click({room:'4100'});
  assert.equal(h.nodes.get('availability-option').value,'now');assert.equal(h.nodes.get('availability-fields').hidden,true);assert.equal(h.nodes.get('availability-fields').disabled,true);
  assert.equal([...h.html().matchAll(/type="datetime-local"/g)].length,1);assert.ok(!h.html().includes('available-until'));assert.ok(!h.html().includes('Until'));
  assert.equal(h.nodes.get('available-from').value,'2026-05-30T06:30');
 });
 test('Later does not scroll when the choices and date input already fit',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({room:'4100'});
+ const h=harness();await enterNurse(h);await h.click({room:'4100'});
  h.nodes.get('availability-option').rect={top:102,bottom:157};h.nodes.get('availability-fields').rect={top:167,bottom:598};
  await h.change('availability-option','custom');h.flushFrames();assert.equal(h.nodes.get('availability-fields').hidden,false);assert.equal(h.content.scrolled,undefined);
 });
 test('Later scrolls the minimum required while keeping Now/Later in view',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({room:'4100'});h.content.scrollTop=100;
+ const h=harness();await enterNurse(h);await h.click({room:'4100'});h.content.scrollTop=100;
  h.nodes.get('availability-option').rect={top:250,bottom:300};h.nodes.get('availability-fields').rect={top:310,bottom:640};
  await h.change('availability-option','custom');h.flushFrames();assert.equal(h.content.scrolled.top,148);assert.equal(h.content.scrolled.behavior,'smooth');
  assert.ok(250-(h.content.scrolled.top-100)>=h.content.rect.top+8);
 });
 test('in a short viewport, Later keeps its choices visible even if the entire block cannot fit',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({room:'4100'});h.content.scrollTop=100;h.content.rect={top:100,bottom:280,height:180};
+ const h=harness();await enterNurse(h);await h.click({room:'4100'});h.content.scrollTop=100;h.content.rect={top:100,bottom:280,height:180};
  h.nodes.get('availability-option').rect={top:130,bottom:180};h.nodes.get('availability-fields').rect={top:195,bottom:350};
  await h.change('availability-option','custom');h.flushFrames();assert.equal(h.content.scrolled.top,122);assert.equal(130-(h.content.scrolled.top-100),108);
 });
 test('Later respects reduced motion, and switching to Now does not add a scroll',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({room:'4100'});h.ctx.matchMedia=()=>({matches:true});
+ const h=harness();await enterNurse(h);await h.click({room:'4100'});h.ctx.matchMedia=()=>({matches:true});
  h.nodes.get('availability-option').rect={top:250,bottom:300};h.nodes.get('availability-fields').rect={top:310,bottom:640};
  await h.change('availability-option','custom');h.flushFrames();assert.equal(h.content.scrolled.behavior,'auto');const prior=h.content.scrolled;
  await h.change('availability-option','now');h.flushFrames();assert.equal(h.content.scrolled,prior);assert.equal(h.nodes.get('availability-fields').hidden,true);
 });
 test('future requests cannot start early; the live clock enables starting without clearing acknowledgement',async()=>{
- const h=harness(T,{blank:true});await h.click({demo:'nurse'});await h.click({room:'4127'});
+ const h=harness(T,{blank:true});await enterNurse(h);await h.click({room:'4127'});
  await h.submit(requestFields({room_id:'4127',availability_mode:'later',available_from:'2026-05-30T06:30'}));assert.equal(h.run('state.jobs[0].available_from'),T+30*M);
  await enterWorker(h);assert.ok(h.html().includes('From 06:30, 05/30'));await h.click({task:'J001'});await h.change('ppe-confirmed',true);
  assert.equal(h.nodes.get('start-job').disabled,true);assert.match(h.nodes.get('start-restriction').textContent,/not available/);assert.equal([...actionArea(h).matchAll(/<button/g)].length,1);
@@ -215,17 +271,17 @@ test('future requests cannot start early; the live clock enables starting withou
 test('availability has no expiry and can be edited back to Now',async()=>{
  const h=harness(T,{blank:true});h.seed([{room_id:'4100',availability_mode:'later',available_from:T+30*M}]);await worker(h);await h.change('ppe-confirmed',true);
  h.advance(24*60*M);h.tick();assert.equal(h.nodes.get('start-job').disabled,false);
- await h.click({demo:'nurse'});await h.click({room:'4100'});await h.click({action:'edit-request',job:'J001'});assert.equal(h.nodes.get('available-from').value,'2026-05-30T06:30');
+ await enterNurse(h);await h.click({room:'4100'});await h.click({action:'edit-request',job:'J001'});assert.equal(h.nodes.get('available-from').value,'2026-05-30T06:30');
  await h.submit(requestFields({availability_mode:'now'}));assert.equal(h.run('state.jobs.length'),1);assert.equal(h.run('state.jobs[0].availability_mode'),'now');
 });
 test('request edits retain one note and current requirements without a floor-default control',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({room:'2150'});await h.click({action:'edit-request',job:'J001'});
+ const h=harness();await enterNurse(h);await h.click({room:'2150'});await h.click({action:'edit-request',job:'J001'});
  assert.equal(h.nodes.get('request-room').disabled,true);assert.ok(!h.nodes.has('use-floor-defaults'));assert.ok(!h.nodes.has('equipment'));
  await h.submit(requestFields({cleaning_class:'extra',notes:'Clean the bed rails.'}));assert.equal(h.run('state.jobs.length'),1);assert.equal(h.run('state.jobs[0].duration'),30);
  await worker(h);assert.ok(h.html().includes('Do not discard.'));assert.ok(h.html().includes('Clean the bed rails.'));
 });
 test('clearing the Nurse note cannot remove the floor instruction shown to EVS',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({room:'2150'});await h.click({action:'edit-request',job:'J001'});
+ const h=harness();await enterNurse(h);await h.click({room:'2150'});await h.click({action:'edit-request',job:'J001'});
  await h.submit(requestFields({notes:''}));assert.ok(!h.html().includes('stethoscope'));await worker(h);assert.ok(h.html().includes('Retain and clean the reusable stethoscope. Do not discard.'));
 });
 test('Admin floor settings show Pediatrics instructions and save changes for the existing task',async()=>{
@@ -246,13 +302,13 @@ test('clock refresh and assignment toggle preserve unsaved Admin instruction tex
 });
 test('automatic assignment affects only new requests and requires the same single start action',async()=>{
  const h=harness();await h.click({demo:'admin'});await h.click({adminScreen:'settings'});await h.change('auto-assign',true);
- await h.click({demo:'nurse'});await h.click({room:'4100'});await h.submit(requestFields());assert.equal(h.run('state.jobs[0].status'),'queued');assert.equal(h.run('state.jobs[1].status'),'assigned');
+ await enterNurse(h);await h.click({room:'4100'});await h.submit(requestFields());assert.equal(h.run('state.jobs[0].status'),'queued');assert.equal(h.run('state.jobs[1].status'),'assigned');
  await worker(h,'J002');assert.equal([...actionArea(h).matchAll(/<button/g)].length,1);await start(h,'J002');assert.equal(h.run('state.jobs[1].status'),'cleaning');
 });
 test('Nurse room and request lists keep the status order and support filtering',async()=>{
  const h=harness(T,{blank:true});h.seed([{room_id:'4120'}]);await worker(h);await start(h);await h.click({action:'complete-job',job:'J001'});
  h.run('simulation=Domain.transact(simulation,"request",{room_id:"2160"});simulation=Domain.transact(simulation,"start",{job_id:"J002",ppe_confirmed:true});simulation=Domain.transact(simulation,"request",{room_id:"4100"});state=Domain.snapshot(simulation);');
- await h.click({demo:'nurse'});assert.deepEqual([...h.rooms().matchAll(/data-room="(\d+)"/g)].slice(0,3).map(m=>m[1]),['2160','4100','4120']);
+ await enterNurse(h);assert.deepEqual([...h.rooms().matchAll(/data-room="(\d+)"/g)].slice(0,3).map(m=>m[1]),['2160','4100','4120']);
  await h.click({filter:'cleaned'});assert.deepEqual([...h.rooms().matchAll(/data-room="(\d+)"/g)].map(m=>m[1]),['4120']);await h.click({screen:'requests'});
  assert.deepEqual([...h.html().matchAll(/data-room="(\d+)"/g)].map(m=>m[1]),['2160','4100']);await h.click({requestTab:'completed'});assert.ok(h.html().includes('Room 4120'));assert.ok(h.html().includes('Cleaned by'));
 });
@@ -261,19 +317,19 @@ test('worker lists remain urgent-first and exclude another worker’s assignment
  await enterWorker(h);assert.ok(h.html().indexOf('data-task="J001"')<h.html().indexOf('data-task="J002"'));assert.ok(!h.html().includes('Room 4100'));assert.ok(h.html().includes('Gloves'));assert.ok(h.html().includes('No PPE required'));
 });
 test('invalid dates display a form error without losing the single unsaved note',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({room:'4100'});const note=h.nodes.get('nurse-note');note.value='Unsent note';
+ const h=harness();await enterNurse(h);await h.click({room:'4100'});const note=h.nodes.get('nurse-note');note.value='Unsent note';
  await h.submit(requestFields({availability_mode:'later',available_from:'2026-05-30T05:30'}));assert.equal(h.run('state.jobs.length'),1);assert.match(h.nodes.get('form-error').textContent,/future availability/);
  assert.equal(h.nodes.get('nurse-note'),note);assert.equal(note.value,'Unsent note');h.advance(M);h.tick();assert.equal(note.value,'Unsent note');
 });
 test('instructions stay escaped in Admin settings, worker details, and Nurse editing',async()=>{
  const h=harness();h.run('simulation.settings.floor_instructions.Pediatrics="<img src=x onerror=alert(1)>";simulation.jobs[0].notes="</textarea><script>bad()</script>";state=Domain.snapshot(simulation);');
  await worker(h);assert.ok(h.html().includes('&lt;img'));assert.ok(!h.html().includes('<img src=x'));assert.ok(!h.html().includes('<script>bad'));
- await h.click({demo:'nurse'});await h.click({room:'2150'});await h.click({action:'edit-request',job:'J001'});assert.ok(h.html().includes('&lt;/textarea&gt;'));
+ await enterNurse(h);await h.click({room:'2150'});await h.click({action:'edit-request',job:'J001'});assert.ok(h.html().includes('&lt;/textarea&gt;'));
  await h.click({demo:'admin'});await h.click({adminScreen:'settings'});assert.ok(h.html().includes('&lt;img'));
 });
 test('menu role switches preserve started tasks and saved settings',async()=>{
  const h=harness();await worker(h);await start(h);await h.click({action:'main-menu'});assert.equal(h.run('role'),'menu');
- await h.click({demo:'nurse'});await h.click({room:'2150'});assert.ok(h.html().includes('EVS worker 1'));assert.equal(h.run('state.jobs[0].status'),'cleaning');
+ await enterNurse(h);await h.click({room:'2150'});assert.ok(h.html().includes('EVS worker 1'));assert.equal(h.run('state.jobs[0].status'),'cleaning');
 });
 test('time display handles local midnight and year rollover',()=>{
  const h=harness(Date.parse('2027-01-01T04:59:00Z'));assert.equal(h.nodes.get('phone-time').textContent,'23:59');assert.equal(h.run('cleanedOn(Date.now())'),'Cleaned 12/31/26, 23:59');
@@ -304,24 +360,24 @@ async function openSummaryGroup(h,id){
 }
 
 test('Nurse report entry opens both open orders and recent completed work',async()=>{
- const h=harness();h.seed();await worker(h);await start(h);await h.click({action:'complete-job',job:'J001'});await h.click({demo:'nurse'});
+ const h=harness();h.seed();await worker(h);await start(h);await h.click({action:'complete-job',job:'J001'});await enterNurse(h);
  assert.ok(h.html().includes('data-action="begin-report"'));await h.click({action:'begin-report'});
  assert.equal(h.run('screen'),'report-menu');assert.ok(h.html().includes('data-action="report-general"'));assert.ok(h.html().includes('data-action="report-specific"'));assert.ok(!h.html().includes('Open work orders'));await h.click({action:'report-specific'});assert.equal(h.run('screen'),'report-picker');assert.ok(h.html().includes('Open work orders'));assert.ok(h.html().includes('Recently cleaned'));
  assert.ok(h.html().includes('data-report-task="J001"'));assert.ok(h.html().includes('data-report-task="J002"'));assert.ok(!h.html().includes('data-action="report-general"'));
 });
 test('reporting a general process issue requires no room or work order',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({action:'begin-report'});await h.click({action:'report-general'});
+ const h=harness();await enterNurse(h);await h.click({action:'begin-report'});await h.click({action:'report-general'});
  assert.ok(h.html().includes('No room or work order required'));assert.ok(h.html().includes('data-dictate="report-description"'));
  await h.submit({unit:'',category:'other',description:'The EVS workers keep fooing when they should bar.'},'report-form');
  assert.equal(h.run('screen'),'rooms');assert.equal(h.run('state.reports.length'),1);assert.equal(h.run('state.reports[0].room_id'),null);assert.equal(h.run('state.reports[0].job_id'),null);assert.equal(h.run('state.reports[0].unit'),null);assert.equal(h.run('state.jobs.length'),1);
 });
 test('a general issue may target a unit without a particular room',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({action:'begin-report'});await h.click({action:'report-general'});
+ const h=harness();await enterNurse(h);await h.click({action:'begin-report'});await h.click({action:'report-general'});
  await h.submit({unit:'Pediatrics',category:'equipment',description:'Keep reusable stethoscopes.'},'report-form');
  assert.equal(h.run('state.reports[0].unit'),'Pediatrics');assert.equal(h.run('state.reports[0].room_id'),null);
 });
 test('open work-order reports retain linkage and do not change cleaning status',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({action:'begin-report'});await h.click({action:'report-specific'});await h.click({reportTask:'J001'});
+ const h=harness();await enterNurse(h);await h.click({action:'begin-report'});await h.click({action:'report-specific'});await h.click({reportTask:'J001'});
  await h.submit({category:'equipment',description:'The stethoscope is missing.'},'report-form');
  assert.equal(h.run('state.reports[0].job_id'),'J001');assert.equal(h.run('state.reports[0].room_id'),'2150');assert.equal(h.run('state.jobs[0].status'),'queued');
 });
@@ -330,26 +386,26 @@ test('worker reports are prefilled from a task and use EVS as reporter',async()=
  await h.submit({category:'supplies',description:'Supplies are missing.'},'report-form');assert.equal(h.run('screen'),'task');assert.equal(h.run('state.reports[0].reporter_role'),'evs');assert.equal(h.run('state.reports[0].reporter_name'),'EVS worker 1');
 });
 test('room search can report a room without work and changing source retains dictated text',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({action:'begin-report',job:'J001'});await input(h,'report-description','Keep this draft.');await h.click({action:'report-back'});
+ const h=harness();await enterNurse(h);await h.click({action:'begin-report',job:'J001'});await input(h,'report-description','Keep this draft.');await h.click({action:'report-back'});
  await input(h,'report-room-search','4100');assert.ok(h.nodes.get('report-options').innerHTML.includes('data-report-room="4100"'));await h.click({reportRoom:'4100'});
  assert.equal(h.nodes.get('report-description').value,'Keep this draft.');await h.submit({category:'other',description:'Keep this draft.'},'report-form');
  assert.equal(h.run('state.reports[0].room_id'),'4100');assert.equal(h.run('state.reports[0].job_id'),null);assert.equal(h.run('state.jobs.length'),1);
 });
-test('My requests shows completed history without a completion counter or prompt',async()=>{
- const h=harness();await worker(h);await start(h);h.advance(10*M);await h.click({action:'complete-job',job:'J001'});await h.click({demo:'nurse'});
+test('My Requests shows completed history without a completion counter or prompt',async()=>{
+ const h=harness();await worker(h);await start(h);h.advance(10*M);await h.click({action:'complete-job',job:'J001'});await enterNurse(h);
  assert.ok(!h.html().includes('newly completed'));assert.ok(!h.html().includes('nav-count'));assert.ok(!/was cleaned|requests were completed/.test(h.nodes.get('toast').textContent));
  await h.click({screen:'requests'});assert.ok(h.html().includes('Active 0'));assert.match(h.html(),/>Completed<\/button>/);assert.ok(!/Completed \d/.test(h.html()));await h.click({requestTab:'completed'});
  assert.equal(h.run('Domain.unreadCompletions(state).length'),0);assert.ok(h.html().includes('Cleaned by EVS worker 1'));assert.ok(h.html().includes('Cleaned 05/30/26, 06:10'));
  await h.click({action:'begin-report',job:'J001'});await h.submit({category:'cleaning',description:'An area was missed.'},'report-form');
  assert.equal(h.run('screen'),'requests');assert.equal(h.run('requestsTab'),'completed');assert.equal(h.run('state.reports[0].job_id'),'J001');
 });
-test('active My requests expose Edit, support urgency changes, and log the change',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({screen:'requests'});assert.ok(h.html().includes('data-action="edit-request"'));
+test('active My Requests expose Edit, support urgency changes, and log the change',async()=>{
+ const h=harness();await enterNurse(h);await h.click({screen:'requests'});assert.ok(h.html().includes('data-action="edit-request"'));
  await h.click({action:'edit-request',job:'J001'});await h.submit(requestFields({priority:'urgent',notes:'Additional instruction.'}));
  assert.equal(h.run('state.jobs[0].priority'),'urgent');assert.equal(h.run('state.events.find(e=>e.kind==="edit").changes.priority.before'),'routine');assert.ok(h.html().includes('Urgent'));
 });
 test('availability shortcuts are anchored to submission, while editing preserves the absolute time',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({room:'4100'});
+ const h=harness();await enterNurse(h);await h.click({room:'4100'});
  for(const label of['In 15 minutes','In 30 minutes','In 45 minutes','In 60 minutes','Choose date/time…'])assert.ok(h.html().includes(label));
  await h.change('availability-option','15');assert.equal(h.nodes.get('availability-fields').hidden,true);h.advance(5*M);
  await h.submit(requestFields({availability_option:'15'}));assert.equal(h.run('state.jobs[1].available_from'),T+20*M);
@@ -367,10 +423,10 @@ test('estimate changes work before starting and while cleaning, with mandatory d
  await h.submit({minutes:'40',reason:'Extra work expected.'},'estimate-form');assert.equal(h.run('state.jobs[0].expected_minutes'),40);assert.equal(h.run('state.jobs[0].status'),'queued');
  await start(h);h.advance(5*M);await h.click({action:'estimate-dialog',job:'J001'});assert.ok(modalHtml(h).includes('How many minutes remain?'));
  await h.submit({minutes:'10',reason:'Nearly finished.'},'estimate-form');assert.equal(h.run('state.jobs[0].forecast_finish'),T+15*M);assert.equal(h.run('state.jobs[0].initial_estimated_finish'),T+40*M);
- await h.click({demo:'nurse'});await h.click({room:'2150'});assert.ok(h.html().includes('06:15, 05/30'));
+ await enterNurse(h);await h.click({room:'2150'});assert.ok(h.html().includes('06:15, 05/30'));
 });
 test('dictation buttons focus every writing field and explain keyboard dictation without recording',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({room:'4100'});await h.click({dictate:'nurse-note'});
+ const h=harness();await enterNurse(h);await h.click({room:'4100'});await h.click({dictate:'nurse-note'});
  assert.equal(h.document.activeElement,h.nodes.get('nurse-note'));assert.match(h.nodes.get('toast').textContent,/keyboard/);
  await adminSettings(h);assert.ok(h.html().includes('data-dictate="floor-instructions"'));await h.click({dictate:'floor-instructions'});assert.equal(h.document.activeElement,h.nodes.get('floor-instructions'));
 });
@@ -426,14 +482,14 @@ test('issue descriptions and generated summary text remain escaped in every revi
 });
 
 test('editing a relative availability time preserves seconds even after the room became available',async()=>{
- const h=harness(T+30123);await h.click({demo:'nurse'});await h.click({room:'4100'});await h.submit(requestFields({availability_option:'15'}));
+ const h=harness(T+30123);await enterNurse(h);await h.click({room:'4100'});await h.submit(requestFields({availability_option:'15'}));
  assert.equal(h.run('state.jobs[1].available_from'),T+15*M+30123);h.advance(60*M);await h.click({action:'edit-request',job:'J002'});
  const displayed=h.nodes.get('available-from').value;await h.submit(requestFields({availability_option:'custom',available_from:displayed,priority:'urgent',notes:'Changed after availability.'}));
  assert.equal(h.run('screen'),'detail');assert.equal(h.run('state.jobs[1].available_from'),T+15*M+30123);assert.equal(h.run('state.jobs[1].priority'),'urgent');
 });
 test('returning to an already-selected Completed tab acknowledges newly visible completions',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({screen:'requests'});await h.click({requestTab:'completed'});await worker(h);await start(h);await h.click({action:'complete-job',job:'J001'});
- await h.click({demo:'nurse'});assert.equal(h.run('Domain.unreadCompletions(state).length'),1);await h.click({screen:'requests'});assert.equal(h.run('requestsTab'),'completed');assert.equal(h.run('Domain.unreadCompletions(state).length'),0);
+ const h=harness();await enterNurse(h);await h.click({screen:'requests'});await h.click({requestTab:'completed'});await worker(h);await start(h);await h.click({action:'complete-job',job:'J001'});
+ await enterNurse(h);assert.equal(h.run('Domain.unreadCompletions(state).length'),1);await h.click({screen:'requests'});assert.equal(h.run('requestsTab'),'completed');assert.equal(h.run('Domain.unreadCompletions(state).length'),0);
 });
 
 test('completed work reviewed from a report shows the historical starting instructions',async()=>{
@@ -444,12 +500,12 @@ test('completed work reviewed from a report shows the historical starting instru
 test('cleaned room cards have a dated muted-red report button linked to the latest completed job',async()=>{
  const h=harness();await worker(h);await start(h);h.advance(14*M);await h.click({action:'complete-job',job:'J001'});
  h.run('simulation=Domain.transact(simulation,"request",{room_id:"2150"});simulation=Domain.transact(simulation,"start",{job_id:"J002",ppe_confirmed:true});state=Domain.snapshot(simulation);');h.advance(M);h.run('simulation=Domain.transact(simulation,"complete",{job_id:"J002",checks_confirmed:true});state=Domain.snapshot(simulation);');
- await h.click({demo:'nurse'});const html=h.rooms();assert.match(html,/<article class="room-card cleaned-room-card">/);assert.match(html,/Cleaned 05\/30\/26, 06:15/);assert.match(html,/class="report-issue-muted" data-action="begin-report" data-job="J002"/);assert.ok(html.indexOf('Cleaned 05/30/26, 06:15')<html.indexOf('Report an issue'));
+ await enterNurse(h);const html=h.rooms();assert.match(html,/<article class="room-card cleaned-room-card">/);assert.match(html,/Cleaned 05\/30\/26, 06:15/);assert.match(html,/class="report-issue-muted" data-action="begin-report" data-job="J002"/);assert.ok(html.indexOf('Cleaned 05/30/26, 06:15')<html.indexOf('Report an issue'));
  await h.click({action:'begin-report',job:'J002'});assert.equal(h.run('reportContext.job_id'),'J002');assert.ok(h.html().includes('Cleaned 05/30/26, 06:15'));assert.ok(h.html().includes('Cleaned by EVS worker 1'));assert.ok(!/Change room|general issue<\/button>|class="badge cleaned"/.test(h.html()));
  const css=fs.readFileSync(path.join(ROOT,'style.css'),'utf8');assert.match(css,/\.report-issue-muted \{[^}]*min-height:44px[^}]*background:#fff5f3[^}]*color:#985852/);
 });
 test('report form uses one dictated problem field and Back retains its draft for another source',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({action:'begin-report'});assert.ok(h.html().includes('Report an issue with a specific job'));await h.click({action:'report-specific'});assert.ok(h.html().includes('Report an issue with a specific job'));assert.ok(!h.html().includes('Find a room or work order'));
+ const h=harness();await enterNurse(h);await h.click({action:'begin-report'});assert.ok(h.html().includes('Report an issue with a specific job'));await h.click({action:'report-specific'});assert.ok(h.html().includes('Report an issue with a specific job'));assert.ok(!h.html().includes('Find a room or work order'));
  await h.click({reportTask:'J001'});assert.ok(h.html().includes('What is the problem?'));assert.equal([...h.html().matchAll(/<textarea/g)].length,1);assert.ok(!/<select|What is the issue about|report-category/.test(h.html()));await h.click({dictate:'report-description'});assert.equal(h.document.activeElement,h.nodes.get('report-description'));
  await input(h,'report-description','Keep this dictated problem.');await h.click({action:'report-back'});assert.equal(h.run('screen'),'report-picker');await h.click({action:'report-back'});assert.equal(h.run('screen'),'report-menu');await h.click({action:'report-general'});assert.equal(h.nodes.get('report-description').value,'Keep this dictated problem.');
 });
@@ -485,7 +541,7 @@ test('summary content follows the selected unit without leaking unrelated report
 });
 
 test('Nurse Report branches and Back preserve the draft and return to the originating list',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({screen:'requests'});await h.click({action:'begin-report'});
+ const h=harness();await enterNurse(h);await h.click({screen:'requests'});await h.click({action:'begin-report'});
  assert.equal(h.run('screen'),'report-menu');assert.match(h.html(),/data-action="report-general"/);assert.match(h.html(),/data-action="report-specific"/);assert.ok(!h.html().includes('report-room-search'));
  await h.click({action:'report-general'});assert.equal(h.run('screen'),'report-form');assert.ok(h.html().includes('General issue'));assert.ok(!h.html().includes('Room 2150'));await input(h,'report-description','A general concern.');await h.click({action:'report-back'});assert.equal(h.run('screen'),'report-menu');
  await h.click({action:'report-specific'});assert.equal(h.run('screen'),'report-picker');assert.ok(h.html().includes('data-report-task="J001"'));await h.click({reportTask:'J001'});assert.equal(h.run('screen'),'report-form');assert.equal(h.nodes.get('report-description').value,'A general concern.');assert.ok(h.html().includes('Room 2150'));
@@ -497,13 +553,13 @@ test('EVS Report opens the general/specific menu and returns to the originating 
 
 test('new requests show a clear receipt and a primary return action for the originating Nurse list',async()=>{
  for(const origin of ['rooms','requests']){
-  const h=harness();await h.click({demo:'nurse'});await h.click({screen:origin});await h.click({action:'new-request'});await h.submit(requestFields());assert.equal(h.run('screen'),'detail');assert.match(h.html(),/class="request-success" role="status" aria-labelledby="request-success-title"/);assert.match(h.html(),/<h2 id="request-success-title">Job requested!<\/h2>/);assert.ok(h.html().indexOf('Job requested!')<h.html().indexOf('request-receipt"'));assert.ok(h.html().includes('Room 4100'));assert.ok(h.html().includes('Basic · 20 min'));assert.ok(h.html().includes('No PPE required'));assert.ok(!/Awaiting worker|Awaiting assignment|Estimated finish/.test(h.html()));
+  const h=harness();await enterNurse(h);await h.click({screen:origin});await h.click({action:'new-request'});await h.submit(requestFields());assert.equal(h.run('screen'),'detail');assert.match(h.html(),/class="request-success" role="status" aria-labelledby="request-success-title"/);assert.match(h.html(),/<h2 id="request-success-title">Job requested!<\/h2>/);assert.ok(h.html().indexOf('Job requested!')<h.html().indexOf('request-receipt"'));assert.ok(h.html().includes('Room 4100'));assert.ok(h.html().includes('Basic · 20 min'));assert.ok(h.html().includes('No PPE required'));assert.ok(!/Awaiting worker|Awaiting assignment|Estimated finish/.test(h.html()));
   assert.match(h.html(),new RegExp('class="primary full" data-screen="'+origin+'">Go back to main menu</button>'));assert.match(h.html(),new RegExp('class="back-button" data-screen="'+origin+'"'));assert.ok(h.html().indexOf('Go back to main menu')>h.html().indexOf('>Cancel</button>'));assert.equal(h.run('state.jobs.length'),2);
   await h.click({screen:origin});await h.click({room:'4100'});assert.ok(!h.html().includes('Job requested!'));await h.click({action:'edit-request',job:'J002'});await h.submit(requestFields({notes:'An updated instruction.'}));assert.ok(!h.html().includes('Job requested!'));assert.equal(h.run('state.jobs.length'),2);
  }
 });
 test('invalid requests do not show a successful request confirmation',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({room:'4100'});await h.submit(requestFields({availability_option:'custom',available_from:'invalid'}));assert.equal(h.run('screen'),'form');assert.ok(!h.html().includes('Job requested!'));assert.equal(h.run('requestConfirmation'),null);
+ const h=harness();await enterNurse(h);await h.click({room:'4100'});await h.submit(requestFields({availability_option:'custom',available_from:'invalid'}));assert.equal(h.run('screen'),'form');assert.ok(!h.html().includes('Job requested!'));assert.equal(h.run('requestConfirmation'),null);
 });
 test('EVS header Report never preselects the current task and supports both reporting routes',async()=>{
  const h=harness();h.seed();await worker(h);await start(h);
@@ -512,7 +568,7 @@ test('EVS header Report never preselects the current task and supports both repo
  await clickHeader();await h.click({action:'report-specific'});await h.click({reportTask:'J002'});await h.submit({description:'An issue with the other job.'},'report-form');assert.equal(h.run('screen'),'task');assert.equal(h.run('selectedTask'),'J001');assert.equal(h.run('state.reports.find(r=>r.id==="R002").job_id'),'J002');assert.equal(h.run('state.jobs[0].status'),'cleaning');
 });
 
-test('Admin exposes Jobs, Workers, Feedback and Settings, with retired Summary routes returning to Tasks',async()=>{
+test('Admin exposes Jobs, Staff, Feedback and Settings, with retired Summary routes returning to Tasks',async()=>{
  const h=harness();await h.click({demo:'admin'});assert.deepEqual([...h.html().matchAll(/data-admin-screen="([^"]+)"/g)].map(m=>m[1]),['tasks','workers','feedback','settings']);assert.ok(!h.html().includes('>Summary</button>'));assert.match(h.html(),/data-admin-screen="tasks"[^>]*>Jobs<\/button>/);assert.ok(!h.html().includes('>Tasks</button>'));
  for(const retired of['summary','activity']){await h.click({adminScreen:retired});assert.equal(h.run('screen'),'tasks');assert.ok(!/Load sample performance|Performance|View activity log/.test(h.html()));}
  await h.click({adminScreen:'feedback'});await h.click({action:'sample-feedback'});await h.click({action:'summarize-feedback'});assert.equal(h.run('screen'),'feedback-summary');assert.ok(h.html().includes('reusable stethoscopes'));await h.click({adminScreen:'settings'});assert.ok(h.html().includes('Default floor instructions'));
@@ -533,20 +589,20 @@ test('the scheme toggle stays on the main menu and a new page starts in Bold aga
 });
 
 test('confirmation keeps urgent scheduled work, PPE and optional notes clear and editable',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({room:'4100'});await h.submit(requestFields({priority:'urgent',cleaning_class:'extra',ppe:['Gloves','Gown'],availability_option:'15',notes:'Retain the monitor. <img src=x onerror=alert(1)>'}));
+ const h=harness();await enterNurse(h);await h.click({room:'4100'});await h.submit(requestFields({priority:'urgent',cleaning_class:'extra',ppe:['Gloves','Gown'],availability_option:'15',notes:'Retain the monitor. <img src=x onerror=alert(1)>'}));
  assert.ok(h.html().includes('confirmation-priority">Urgent'));assert.ok(h.html().includes('Extra · 30 min'));assert.ok(h.html().includes('Gloves, Gown'));assert.ok(h.html().includes('From 06:15, 05/30'));assert.match(h.html(),/<details class="receipt-instructions"><summary>Additional instructions<\/summary>/);assert.ok(h.html().includes('&lt;img'));assert.ok(!h.html().includes('<img src=x'));assert.equal(h.run('state.jobs[1].status'),'queued');assert.equal(h.run('state.rooms.find(r=>r.id==="4100").last_cleaned_at'),null);
  await h.click({action:'edit-request',job:'J002'});assert.ok(h.nodes.get('nurse-note').value.includes('Retain the monitor.'));assert.equal(h.run('state.jobs.length'),2);
 });
 test('assigned confirmation shows a real forecast and employee while queued receipts omit unknown data',async()=>{
- const h=harness();await adminSettings(h);await h.change('auto-assign',true);await h.click({demo:'nurse'});await h.click({room:'4100'});await h.submit(requestFields());assert.equal(h.run('state.jobs[1].status'),'assigned');assert.ok(h.html().includes('Estimated finish'));assert.ok(h.html().includes('data-estimate="J002"'));assert.ok(h.html().includes('Assigned to EVS worker 1'));assert.ok(h.html().includes('Job requested!'));assert.ok(!/Awaiting worker|Awaiting assignment/.test(h.html()));
+ const h=harness();await adminSettings(h);await h.change('auto-assign',true);await enterNurse(h);await h.click({room:'4100'});await h.submit(requestFields());assert.equal(h.run('state.jobs[1].status'),'assigned');assert.ok(h.html().includes('Estimated finish'));assert.ok(h.html().includes('data-estimate="J002"'));assert.ok(h.html().includes('Assigned to EVS worker 1'));assert.ok(h.html().includes('Job requested!'));assert.ok(!/Awaiting worker|Awaiting assignment/.test(h.html()));
 });
 test('confirmation Cancel still withdraws the exact new request without changing another job',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({room:'4100'});await h.submit(requestFields());await h.click({action:'cancel-request',job:'J002'});assert.equal(h.run('state.jobs[1].status'),'queued');await h.click({action:'confirm-cancel',job:'J002'});assert.equal(h.run('screen'),'rooms');assert.equal(h.run('state.jobs[1].status'),'cancelled');assert.equal(h.run('state.jobs[0].status'),'queued');assert.equal(h.run('state.rooms.find(r=>r.id==="4100").last_cleaned_at'),null);
+ const h=harness();await enterNurse(h);await h.click({room:'4100'});await h.submit(requestFields());await h.click({action:'cancel-request',job:'J002'});assert.equal(h.run('state.jobs[1].status'),'queued');await h.click({action:'confirm-cancel',job:'J002'});assert.equal(h.run('screen'),'rooms');assert.equal(h.run('state.jobs[1].status'),'cancelled');assert.equal(h.run('state.jobs[0].status'),'queued');assert.equal(h.run('state.rooms.find(r=>r.id==="4100").last_cleaned_at'),null);
 });
 
 test('existing Nurse jobs use the same primary full-width return footer in either colour scheme',async()=>{
  for(const bold of [true,false])for(const origin of ['rooms','requests']){
-  const h=harness();await h.change('bold-colours',bold);await h.click({demo:'nurse'});await h.click({screen:origin});await h.click({room:'2150'});assert.equal(h.run('screen'),'detail');assert.ok(!h.html().includes('Job requested!'));
+  const h=harness();await h.change('bold-colours',bold);await enterNurse(h);await h.click({screen:origin});await h.click({room:'2150'});assert.equal(h.run('screen'),'detail');assert.ok(!h.html().includes('Job requested!'));
   assert.match(h.html(),new RegExp('<div class="app-bottom confirmation-return"><button class="primary full" data-screen="'+origin+'">Go back to main menu</button></div>'));assert.match(h.html(),new RegExp('class="back-button" data-screen="'+origin+'"'));assert.ok(h.html().indexOf('Go back to main menu')>h.html().indexOf('>Cancel</button>'));
   await h.click({screen:origin});assert.equal(h.run('screen'),origin);assert.equal(h.run('state.jobs[0].status'),'queued');assert.equal(h.run('state.jobs.length'),1);
  }
@@ -554,7 +610,7 @@ test('existing Nurse jobs use the same primary full-width return footer in eithe
 test('assignment labels are consistent across roles and the one-step cleaning workflow is retained',async()=>{
  const h=harness();h.seed([{room_id:'2150',ppe:['Gloves']},{room_id:'4100'}]);await h.click({demo:'admin'});assert.match(h.html(),/badge queued">Requested/);await h.click({adminTask:'J001'});await h.click({action:'choose-employee',job:'J001'});await h.click({assignWorker:'maya'});assert.equal(h.run('state.jobs[0].status'),'assigned');assert.match(h.html(),/badge assigned">Assigned/);assert.match(h.html(),/badge queued">Requested/);assert.ok(h.html().includes('class="ppe-chip ppe-emphasis">Gloves'));
  await h.click({adminTask:'J001'});assert.match(h.html(),/badge assigned">Assigned/);assert.ok(h.html().includes('class="ppe-chip ppe-emphasis">Gloves'));
- await h.click({demo:'nurse'});assert.ok(h.rooms().includes('aria-label="Room 2150, Assigned"'));assert.match(h.rooms(),/badge assigned">Assigned/);await h.click({room:'2150'});assert.match(h.html(),/badge assigned">Assigned/);assert.ok(!h.html().includes('ppe-emphasis'));await h.click({screen:'requests'});assert.match(h.html(),/badge assigned">Assigned/);await h.click({action:'begin-report',job:'J001'});assert.match(h.html(),/badge assigned">Assigned/);
+ await enterNurse(h);assert.ok(h.rooms().includes('aria-label="Room 2150, Assigned"'));assert.match(h.rooms(),/badge assigned">Assigned/);await h.click({room:'2150'});assert.match(h.html(),/badge assigned">Assigned/);assert.ok(!h.html().includes('ppe-emphasis'));await h.click({screen:'requests'});assert.match(h.html(),/badge assigned">Assigned/);await h.click({action:'begin-report',job:'J001'});assert.match(h.html(),/badge assigned">Assigned/);
  await enterWorker(h);assert.match(h.html(),/badge assigned">Assigned/);assert.ok(h.html().includes('class="ppe-chip ppe-emphasis">Gloves'));await h.click({task:'J001'});assert.match(h.html(),/badge assigned">Assigned/);assert.equal(h.nodes.get('start-job').disabled,true);await h.click({action:'start',job:'J001'});assert.equal(h.run('state.jobs[0].status'),'assigned');await start(h);assert.equal(h.run('state.jobs[0].status'),'cleaning');assert.match(h.html(),/badge cleaning">Cleaning/);await h.click({action:'release-job',job:'J001'});assert.equal(h.run('state.jobs[0].status'),'queued');assert.match(h.html(),/badge queued">Requested/);
 });
 test('jobs without PPE retain neutral no-PPE text in Worker and Admin views',async()=>{
@@ -579,15 +635,15 @@ test('reduced estimates remain clearly described and delay reason text is escape
  const h=harness();await worker(h);await start(h);h.advance(5*M);await h.click({action:'estimate-dialog',job:'J001'});await h.submit({minutes:'10',reason:'Only final checks remain. <img src=x onerror=alert(1)>'},'estimate-form');await h.click({demo:'admin'});await h.click({adminScreen:'feedback'});await h.click({feedbackType:'delays'});assert.ok(h.html().includes('Estimate reduced'));assert.ok(h.html().includes('&lt;img'));assert.ok(!h.html().includes('<img src=x'));await h.click({action:'summarize-feedback'});assert.ok(h.html().includes('Only final checks remain.'));assert.ok(h.html().includes('&lt;img'));assert.ok(!h.html().includes('<img src=x'));await h.click({viewDelay:'D001'});assert.ok(h.html().includes('&lt;img'));assert.ok(!h.html().includes('<img src=x'));
 });
 test('floor filtering changes only room choices and preserves the unsent cleaning request',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({room:'4127'});assert.equal(h.nodes.get('request-floor').value,'4');assert.equal(h.nodes.get('request-room').value,'4127');const note=h.nodes.get('nurse-note'),availability=h.nodes.get('availability-option'),date=h.nodes.get('available-from'),form=h.nodes.get('request-form');note.value='Retain the monitor.';await h.change('availability-option','custom');date.value='2026-05-30T07:00';h.content.scrollTop=75;
+ const h=harness();await enterNurse(h);await h.click({room:'4127'});assert.equal(h.nodes.get('request-floor').value,'4');assert.equal(h.nodes.get('request-room').value,'4127');const note=h.nodes.get('nurse-note'),availability=h.nodes.get('availability-option'),date=h.nodes.get('available-from'),form=h.nodes.get('request-form');note.value='Retain the monitor.';await h.change('availability-option','custom');date.value='2026-05-30T07:00';h.content.scrollTop=75;
  await h.change('request-floor','2');assert.equal(h.nodes.get('request-room').value,'');assert.ok(h.nodes.get('request-room').innerHTML.includes('Select a room'));assert.ok(h.nodes.get('request-room').innerHTML.includes('2151'));assert.ok(!h.nodes.get('request-room').innerHTML.includes('2150'));assert.ok(!h.nodes.get('request-room').innerHTML.includes('4100'));assert.equal(h.nodes.get('nurse-note'),note);assert.equal(note.value,'Retain the monitor.');assert.equal(h.nodes.get('availability-option'),availability);assert.equal(availability.value,'custom');assert.equal(h.nodes.get('available-from'),date);assert.equal(date.value,'2026-05-30T07:00');assert.equal(h.nodes.get('request-form'),form);assert.equal(h.content.scrollTop,75);
  await h.change('request-room','2151');await h.change('request-floor','all');assert.equal(h.nodes.get('request-room').value,'2151');await h.submit(requestFields({room_id:'2151',notes:note.value,availability_option:'custom',available_from:date.value,ppe:['Gloves']}));assert.equal(h.run('state.jobs[1].room_id'),'2151');assert.equal(h.run('state.jobs[1].notes'),'Retain the monitor.');assert.equal(h.run('state.jobs[1].available_from'),T+60*M);
 });
 test('fresh request buttons start with all floors and existing-request editing locks both location fields',async()=>{
- const h=harness();await h.click({demo:'nurse'});await h.click({room:'4127'});assert.equal(h.nodes.get('request-floor').value,'4');await h.click({screen:'rooms'});await h.click({action:'new-request'});assert.equal(h.nodes.get('request-floor').value,'all');assert.ok(h.html().includes('2151 · Pediatrics'));assert.ok(h.html().includes('4100 · Cardiology'));await h.click({screen:'rooms'});await h.click({room:'2150'});await h.click({action:'edit-request',job:'J001'});assert.equal(h.nodes.get('request-floor').value,'2');assert.equal(h.nodes.get('request-floor').disabled,true);assert.equal(h.nodes.get('request-room').disabled,true);assert.equal(h.nodes.get('request-room').value,'2150');
+ const h=harness();await enterNurse(h);await h.click({room:'4127'});assert.equal(h.nodes.get('request-floor').value,'4');await h.click({screen:'rooms'});await h.click({action:'new-request'});assert.equal(h.nodes.get('request-floor').value,'all');assert.ok(h.html().includes('2151 · Pediatrics'));assert.ok(h.html().includes('4100 · Cardiology'));await h.click({screen:'rooms'});await h.click({room:'2150'});await h.click({action:'edit-request',job:'J001'});assert.equal(h.nodes.get('request-floor').value,'2');assert.equal(h.nodes.get('request-floor').disabled,true);assert.equal(h.nodes.get('request-room').disabled,true);assert.equal(h.nodes.get('request-room').value,'2150');
 });
 test('a floor with no free rooms shows an empty choice without silently retaining a room on another floor',async()=>{
- const h=harness();h.seed(Array.from({length:21},(_,i)=>({room_id:String(2150+i)})));await h.click({demo:'nurse'});await h.click({action:'new-request'});await h.change('request-floor','2');assert.equal(h.nodes.get('request-room').value,'');assert.ok(h.nodes.get('request-room').innerHTML.includes('No rooms available'));const note=h.nodes.get('nurse-note');note.value='Keep this draft.';await h.submit(requestFields({room_id:'',notes:note.value}));assert.equal(h.run('screen'),'form');assert.equal(h.run('state.jobs.length'),21);assert.equal(note.value,'Keep this draft.');await h.change('request-floor','4');assert.ok(h.nodes.get('request-room').innerHTML.includes('4100'));await h.change('request-room','4100');await h.submit(requestFields({room_id:'4100',notes:note.value}));assert.equal(h.run('state.jobs.length'),22);assert.equal(h.run('state.jobs[21].room_id'),'4100');
+ const h=harness();h.seed(Array.from({length:21},(_,i)=>({room_id:String(2150+i)})));await enterNurse(h);await h.click({action:'new-request'});await h.change('request-floor','2');assert.equal(h.nodes.get('request-room').value,'');assert.ok(h.nodes.get('request-room').innerHTML.includes('No rooms available'));const note=h.nodes.get('nurse-note');note.value='Keep this draft.';await h.submit(requestFields({room_id:'',notes:note.value}));assert.equal(h.run('screen'),'form');assert.equal(h.run('state.jobs.length'),21);assert.equal(note.value,'Keep this draft.');await h.change('request-floor','4');assert.ok(h.nodes.get('request-room').innerHTML.includes('4100'));await h.change('request-room','4100');await h.submit(requestFields({room_id:'4100',notes:note.value}));assert.equal(h.run('state.jobs.length'),22);assert.equal(h.run('state.jobs[21].room_id'),'4100');
 });
 
 test('Delay cards, details and summaries show explanations rather than inferred categories',async()=>{

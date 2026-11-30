@@ -427,3 +427,5 @@ details[open]>summary { margin-bottom:9px; }
 .summary-source-review label { flex:none; font-size:14px; }
 .summary-source-review select { flex:1; width:100%; min-width:0; min-height:46px; padding:8px; }
 .summary-review-actions>button { padding:10px 6px; font-size:14px; white-space:normal; }
+
+#unit-filter { font-size:16px; }

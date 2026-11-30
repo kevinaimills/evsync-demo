@@ -1,4 +1,4 @@
-# EVSync v0.22
+# EVSync v0.24
 
 A static classroom prototype with Nurse, EVS Worker, and EVS Admin demos. It runs in a browser, including on a phone. No application server, database, account, package installation, or build step is needed.
 
@@ -33,12 +33,26 @@ The 62 rooms are Cardiology **4100–4120**, Oncology **4121–4140**, and Pedia
 1. Open **EVS Admin Demo**, select Room 2150, and choose **Assign to an employee**. Select EVS worker 3; the app returns to the assignments overview.
 2. Open **EVS Worker Demo**. On **Which EVS worker are you?**, choose **EVS worker 3 (Pediatrics)**. Their assignment message and task appear. Open the task to acknowledge the message.
 3. Optionally **Change estimate** using the scrollable ten-minute choices and enter the required reason. Confirm PPE/instructions and choose **Start cleaning now**. During cleaning, **Update estimate** asks how many minutes remain and again requires an explanation.
-4. Mark it done. **Nurse Demo** shows the dated completion. Its gentle red **Report an issue** button opens a report for that exact job, showing the cleaning time and worker. Enter **What is the problem?** and send.
+4. Mark it done. Open **Nurse Demo**, choose **Nurse 1 (Pediatrics)**, and view the dated completion. Its gentle red **Report an issue** button opens a report for that exact job, showing the cleaning time and worker. Enter **What is the problem?** and send.
 5. Open **Admin → Feedback**. Choose **Reports** for manually reported issues or **Delays** for estimate changes and their explanations. Both have the same review, filter and summary flow. **Load sample feedback** and **Load sample delays** add separately labelled examples.
 6. Select a summary group to see its source reports or delays. Open a source for full details, change its review status beside the source card, or use **Mark all reviewed / Resolve all** for the group. Back returns through the group to the summary.
-7. Open **Admin → Settings → Default floor instructions** to edit unit instructions manually. Admin navigation is **Jobs / Workers / Feedback / Settings**.
+7. Open **Admin → Settings → Default floor instructions** to edit unit instructions manually. Admin navigation is **Jobs / Staff / Feedback / Settings**.
 
 ## Nurse requests and reports
+
+**Nurse Demo** now opens **Which nurse are you?**, with a Back button and three choices showing each nurse's current assigned floor. Choose a nurse to enter their Rooms view. Use **Demo mode: main menu** to switch identities. Each selection starts with **My Floors**; **Show All** in the room-list filter shows all 62 rooms. The same dropdown also offers **Cardiology / Oncology / Pediatrics** individually, so a nurse can view another unit without changing their identity or assigned floor. The nurse's name and assigned clinical floor appear above Rooms and My Requests. Searches and status filters operate within the chosen scope and reset on demo entry so another nurse does not inherit a hidden room list.
+
+Default nurse assignments:
+
+| Nurse | Assigned clinical floor |
+| --- | --- |
+| Nurse 1 | Pediatrics |
+| Nurse 2 | Cardiology |
+| Nurse 3 | Oncology |
+
+**Admin → Staff** has large **EVS Workers / Nurses** tabs. In **Nurses**, select a nurse, then choose an **Assigned floor**. Changes save immediately and are logged. Returning to the staff list preserves the Nurses tab. The updated floor appears in the nurse chooser and determines My Floors. Nurse floor changes do not affect worker coverage, job assignments, or cleaning in progress.
+
+**My Requests** shows only work requested by the selected nurse, including completed work and requests on a former or different floor. Changing a nurse's floor does not transfer those requests. The initial Room 2150 example belongs to Nurse 1. Reports and request audit events use the selected nurse's name, and reports retain their original author when identities change. Floor coverage controls the room list; it does not prevent nurses from requesting cleaning or reporting issues elsewhere. The request form retains its separate numbered-floor room filter.
 
 A room without active work opens directly in the request form. Sending a new request opens a dedicated confirmation with a large checkmark and **Job requested!** heading. A compact receipt shows the room, availability, cleaning level and PPE. An estimated finish and assigned employee appear only when known. Long additional instructions are expandable. **Edit / Cancel** remain secondary actions; the full-width green **Go back to main menu** button stays visible beneath the scrollable content and returns to the same Nurse list as the header Back button. Editing an existing request does not repeat the new-request confirmation. Choose **Basic (20 min)** or **Extra (30 min)**; PPE is optional. Additional instructions are appended to the unit's floor instructions shown to EVS.
 
@@ -46,7 +60,7 @@ The **Floor** filter sits beside **Which room?** in one row. Choose **All**, **2
 
 Availability choices are **Now**, **In 15 / 30 / 45 / 60 minutes**, and **Choose date/time…**. Relative choices are calculated at submission. Editing preserves the stored absolute time, including seconds. There is no end time or expiry. A custom field scrolls into view only when necessary and keeps the availability selector visible.
 
-Existing active job details use the same full-width green return footer as the new-request confirmation. Active jobs have **Edit / Cancel**. Nurses can revise urgency, notes, PPE, cleaning level, and availability before cleaning starts. **My requests → Completed** shows the worker and cleaning date/time with a direct issue-report button. Completed work has no notification badge, completion counter, or prompt; nurses can check the history when needed.
+Existing active job details use the same full-width green return footer as the new-request confirmation. Active jobs have **Edit / Cancel**. Nurses can revise urgency, notes, PPE, cleaning level, and availability before cleaning starts. **My Requests → Completed** shows the worker and cleaning date/time with a direct issue-report button. Completed work has no notification badge, completion counter, or prompt; nurses can check the history when needed.
 
 The general **Report** entry point has two buttons: **Report a general issue** and **Report an issue with a specific job**. The general option opens the text form with an optional unit. The specific-job option opens the room/job picker, listing open work orders and recently cleaned work; search also finds rooms without a job. Nurse report buttons attached to a job still go straight to its prefilled form. Back follows the selected branch and retains the draft. The form has one free-text **What is the problem?** field. Reporting does not create cleaning work or change room status. The EVS header Report button always opens the two-choice menu, including while viewing or cleaning a task; it never silently selects that task. Sending a report returns to the originating EVS screen.
 
@@ -54,9 +68,9 @@ The general **Report** entry point has two buttons: **Report a general issue** a
 
 Selecting **EVS Worker Demo** opens **Which EVS worker are you?**, with a Back button and four worker choices showing their currently assigned floor. Choosing a worker opens their tasks with **My Floors** selected. To change identity, use **Demo mode: main menu** and enter the worker demo again. Choosing a worker does not reset requests or cleaning in progress.
 
-The task header now has **My Floors / Show All** instead of an employee selector. **My Floors** shows unassigned work for that worker's assigned clinical floor. **Show All** shows unassigned work across Cardiology, Oncology, and Pediatrics. Both scopes always include jobs assigned directly to that employee and their current cleaning, even outside their assigned floor. Another employee's assigned work remains hidden. The current cleaning is pinned first. Waiting work is urgent first, with available work before future work within each priority, then availability time and request age. Changing the filter does not change employee identity or any job.
+The task header has **My Floors / Show All / Cardiology / Oncology / Pediatrics** instead of an employee selector. **My Floors** shows unassigned work for that worker's assigned clinical floor. **Show All** shows unassigned work across Cardiology, Oncology, and Pediatrics. Choosing a named floor shows shared requested work for that unit. All scopes always include jobs assigned directly to that employee and their current cleaning, even outside their assigned floor. Another employee's assigned work remains hidden. The current cleaning is pinned first. Waiting work is urgent first, with available work before future work within each priority, then availability time and request age. Changing the filter does not change employee identity or any job.
 
-**Admin → Workers** lists all employees and their assigned clinical floor. Select an employee and choose an **Assigned floor** from the dropdown. Changes save immediately and are recorded in the local event log. The updated floor appears in the worker chooser and controls **My Floors**. Existing job assignments and cleaning in progress stay with their current worker. Floor coverage is stored separately from the worker's location used in travel estimates, so starting a cross-floor job does not change coverage.
+**Admin → Staff → EVS Workers** lists all EVS employees and their assigned clinical floor. Select an employee and choose an **Assigned floor** from the dropdown. Changes save immediately and are recorded in the local event log. The updated floor appears in the worker chooser and controls **My Floors**. Existing job assignments and cleaning in progress stay with their current worker. Floor coverage is stored separately from the worker's location used in travel estimates, so starting a cross-floor job does not change coverage.
 
 Default coverage:
 
@@ -109,7 +123,7 @@ Every writing field has **Dictate**: reports, additional instructions, floor ins
 
 ## Admin navigation and visual cues
 
-Admin navigation is **Jobs / Workers / Feedback / Settings**. The Summary / Performance section and its activity-log and sample-performance controls are omitted from this version. Feedback retains separate Reports and Delays tabs with filtered summaries and source review.
+Admin navigation is **Jobs / Staff / Feedback / Settings**. The Summary / Performance section and its activity-log and sample-performance controls are omitted from this version. Feedback retains separate Reports and Delays tabs with filtered summaries and source review.
 
 **Original (v0.14)** uses the restrained base palette with current status and PPE updates: green actions, pale blue notifications, amber requested work and precautions, and soft red urgency accents.
 
@@ -123,7 +137,7 @@ The original stylesheet is retained; the bold overrides are isolated in **bold.c
 
 Hosting remains static. Follow **GITHUB_PAGES.md**. Upload the folder's contents with `index.html` at repository root. All app paths are relative and `.nojekyll` is included. Updating the hosted files needs no server on your computer.
 
-- `domain.js`: state, floor metadata, assignments, reports, estimate-change feedback, summaries, metrics, validation, and atomic actions.
+- `domain.js`: state, nurse and worker identities, floor coverage, assignments, reports, estimate-change feedback, summaries, metrics, validation, and atomic actions.
 - `app.js`: three role interfaces and local interactions.
 - `index.html` / `style.css`: responsive phone app, v0.14 base colours, dialogs, persistent main menu, and the comparison control.
 - `bold.css`: the optional, scoped bold palette.
@@ -136,4 +150,4 @@ With Node 18+:
 node --test tests/*.test.cjs
 ```
 
-All **199 checks pass**. Frontend checks use a small DOM adapter and viewport geometry fixtures, not a rendered browser. The bold palette's text/background pairs, including the lighter header and its controls, were checked for contrast. A byte comparison also confirmed the v0.14 base stylesheet is preserved. Visual verification was unavailable because the managed preview service was unavailable.
+All **215 checks pass**. Frontend checks use a small DOM adapter and viewport geometry fixtures, not a rendered browser. The bold palette's text/background pairs, including the lighter header and its controls, were checked for contrast. A byte comparison also confirmed the v0.14 base stylesheet is preserved. Visual verification was unavailable because the managed preview service was unavailable.

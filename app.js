@@ -14,9 +14,11 @@ let adminUnit = 'Pediatrics';
 let selectedWorker = Domain.USER_WORKER_ID;
 let taskScope = 'mine';
 let selectedAdminWorker = null;
+let selectedAdminNurse = null;
+let staffType = 'evs';
 let selectedTask = null;
 let roomSearch = '';
-let roomUnit = 'all';
+let nurseScope = 'mine';
 let statusFilter = 'all';
 let busy = false;
 let formError = '';
@@ -39,6 +41,8 @@ const cleanedStamp = (n) => `<time class="cleaned-timestamp" datetime="${new Dat
 const estimate = (job) => job.status==='cleaning'&&job.overdue?'Estimate overdue':job.estimated_finish == null ? 'Awaiting worker' : `${(job.status==='cleaning'?job.forecast_at_least:job.expected_at_least)?'From ':''}${dateTime(job.estimated_finish)}`;
 const expectedTime = (job) => `${Domain.expectedMinutes(job)}${job.expected_at_least?'+':''} min`;
 const currentWorkerName = () => Domain.workerName(state,selectedWorker);
+const currentNurse = () => state.nurses.find(n=>n.id===state.settings.nurse_id);
+const nurseContext = () => `<p class="worker-context">${esc(currentNurse().name)} · ${esc(currentNurse().assigned_floor)}</p>`;
 const latestCleanedJob = (id) => state.jobs.filter(j=>j.room_id===id&&j.status==='complete').sort((a,b)=>b.completed_at-a.completed_at||b.requested_at-a.requested_at)[0];
 const localInputTime = (n) => `${new Date(n).getFullYear()}-${pad(new Date(n).getMonth()+1)}-${pad(new Date(n).getDate())}T${time(n)}`;
 const availabilityText = (job) => job.availability_mode==='now'?'Now':`From ${dateTime(job.available_from)}`;
@@ -96,26 +100,29 @@ async function mutate(action, payload={}, message='Updated') {
 function reportHeaderButton(job=null) {
   return `<button class="report-header-button" data-action="begin-report" ${job?`data-job="${job.id}"`:''} title="Report an issue">${icon('flag',17)}<span>Report</span></button>`;
 }
+function floorScopeOptions(value) {
+  return [['mine','My Floors'],['all','Show All'],...Object.keys(state.settings.floor_instructions).map(floor=>[floor,floor])].map(([id,title])=>`<option value="${esc(id)}" ${id===value?'selected':''}>${esc(title)}</option>`).join('');
+}
 function appHeader() {
-  if(role==='menu')return screen==='worker-picker'?`<header class="app-header"><div class="header-title"><button class="back-button" data-action="main-menu">${icon('back')} Back</button><h1>EVS Worker Demo</h1></div></header>`:'<header class="app-header"><h1>Choose a demo</h1></header>';
+  if(role==='menu')return ['worker-picker','nurse-picker'].includes(screen)?`<header class="app-header"><div class="header-title"><button class="back-button" data-action="main-menu">${icon('back')} Back</button><h1>${screen==='nurse-picker'?'Nurse Demo':'EVS Worker Demo'}</h1></div></header>`:'<header class="app-header"><h1>Choose a demo</h1></header>';
   if(['report-menu','report-picker','report-form'].includes(screen))return `<header class="app-header"><div class="header-title"><button class="back-button" data-action="report-back">${icon('back')} Back</button><h1>Report issue</h1></div></header>`;
   if(role==='admin'){
-    const titles={tasks:'EVS Admin',workers:'Workers','worker-profile':state.workers.find(w=>w.id===selectedAdminWorker)?.name,feedback:'Feedback',settings:'Settings',task:'Room '+currentTask()?.room_id,'assign-worker':'Assign employee','feedback-report':feedbackType==='delays'?'Estimate change':'Issue report','feedback-summary':feedbackType==='delays'?'Delay summary':'Report summary','feedback-group':feedbackType==='delays'?'Source delays':'Source reports'};
-    const back={task:'tasks','worker-profile':'workers','assign-worker':'task','feedback-report':reportAdminReturn,'feedback-summary':'feedback','feedback-group':'feedback-summary'}[screen];
+    const titles={tasks:'EVS Admin',workers:'Floor assignments','worker-profile':state.workers.find(w=>w.id===selectedAdminWorker)?.name,'nurse-profile':state.nurses.find(n=>n.id===selectedAdminNurse)?.name,feedback:'Feedback',settings:'Settings',task:'Room '+currentTask()?.room_id,'assign-worker':'Assign employee','feedback-report':feedbackType==='delays'?'Estimate change':'Issue report','feedback-summary':feedbackType==='delays'?'Delay summary':'Report summary','feedback-group':feedbackType==='delays'?'Source delays':'Source reports'};
+    const back={task:'tasks','worker-profile':'workers','nurse-profile':'workers','assign-worker':'task','feedback-report':reportAdminReturn,'feedback-summary':'feedback','feedback-group':'feedback-summary'}[screen];
     return `<header class="app-header">${back?`<div class="header-title"><button class="back-button" data-screen="${back}">${icon('back')} Back</button><h1>${titles[screen]}</h1></div>`:`<h1>${titles[screen]||'EVS Admin'}</h1>`}</header>`;
   }
-  if(role==='evs')return `<header class="app-header">${screen==='task'?`<button class="back-button" data-back-tasks>${icon('back')} Back</button><span class="identity-label">${currentWorkerName()}</span>`:`<h1>Tasks</h1><select id="task-scope" class="task-scope-select" aria-label="Task floor filter"><option value="mine" ${taskScope==='mine'?'selected':''}>My Floors</option><option value="all" ${taskScope==='all'?'selected':''}>Show All</option></select>`}${reportHeaderButton()}</header>`;
-  const title=screen==='edit'?'Edit request':screen==='form'?'Request cleaning':screen==='detail'?(requestConfirmation===jobForRoom(selectedRoom)?.id?'Request sent':`Room ${selectedRoom}`):screen==='requests'?'My requests':'Rooms';
+  if(role==='evs')return `<header class="app-header">${screen==='task'?`<button class="back-button" data-back-tasks>${icon('back')} Back</button><span class="identity-label">${currentWorkerName()}</span>`:`<h1>Tasks</h1><select id="task-scope" class="task-scope-select" aria-label="Task floor filter">${floorScopeOptions(taskScope)}</select>`}${reportHeaderButton()}</header>`;
+  const title=screen==='edit'?'Edit request':screen==='form'?'Request cleaning':screen==='detail'?(requestConfirmation===jobForRoom(selectedRoom)?.id?'Request sent':`Room ${selectedRoom}`):screen==='requests'?'My Requests':'Rooms';
   const back=['form','edit','detail'].includes(screen),report=!['form','edit'].includes(screen);
   return `<header class="app-header ${back?'':'nurse-list-header'}">${back?`<div class="header-title"><button class="back-button" data-screen="${screen==='edit'?'detail':nurseList}">${icon('back')} Back</button><h1>${title}</h1></div>`:`<h1 class="screen-title"><span class="title-mark" aria-hidden="true">${icon(screen==='requests'?'list':'rooms',23)}</span><span>${title}</span></h1>`}${report?reportHeaderButton(screen==='detail'?jobForRoom(selectedRoom):null):''}</header>`;
 }
 
 function nurseNav() {
-  return `<nav class="app-nav" aria-label="Nurse navigation"><button data-screen="rooms" class="${screen==='rooms'?'selected':''}">${icon('rooms')} Rooms</button><button data-screen="requests" class="${screen==='requests'?'selected':''}">${icon('list')} My requests</button></nav>`;
+  return `<nav class="app-nav" aria-label="Nurse navigation"><button data-screen="rooms" class="${screen==='rooms'?'selected':''}">${icon('rooms')} Rooms</button><button data-screen="requests" class="${screen==='requests'?'selected':''}">${icon('list')} My Requests</button></nav>`;
 }
 
 function roomStatus(room) { return Domain.roomStatus(state,room); }
-function baseRooms() { return state.rooms.filter(r => r.id.includes(roomSearch) && (roomUnit === 'all' || r.unit === roomUnit)); }
+function baseRooms() { return Domain.nurseRooms(state,state.settings.nurse_id,nurseScope).filter(r=>r.id.includes(roomSearch)); }
 function matchesStatus(room, filter) { return filter === 'all' || roomStatus(room) === filter; }
 function visibleRooms() { return Domain.sortedRooms(state,baseRooms().filter(r => matchesStatus(r,statusFilter))); }
 function roomFilters() {
@@ -143,12 +150,12 @@ function renderRoomList() {
 }
 
 function nurseRooms() {
-  return `<div class="app-content list-content"><div class="list-tools"><div class="toolbar"><label class="search"><span class="visually-hidden">Search room number</span>${icon('search',17)}<input id="room-search" type="search" placeholder="Find a room" value="${esc(roomSearch)}"></label><select id="unit-filter" aria-label="Filter unit"><option value="all">All units</option>${['Cardiology','Oncology','Pediatrics'].map(u => `<option ${u === roomUnit ? 'selected' : ''}>${u}</option>`).join('')}</select></div><div class="filter-bar" id="room-filters" role="group" aria-label="Filter by room status">${roomFilters()}</div></div><span id="room-count" class="visually-hidden" aria-live="polite"></span><div class="room-list" id="room-list">${filteredRooms()}</div></div><div class="app-bottom"><button class="primary full" data-action="new-request">${icon('plus')} Request cleaning</button></div>${nurseNav()}`;
+  return `<div class="app-content list-content">${nurseContext()}<div class="list-tools"><div class="toolbar"><label class="search"><span class="visually-hidden">Search room number</span>${icon('search',17)}<input id="room-search" type="search" placeholder="Find a room" value="${esc(roomSearch)}"></label><select id="unit-filter" aria-label="Room floor filter">${floorScopeOptions(nurseScope)}</select></div><div class="filter-bar" id="room-filters" role="group" aria-label="Filter by room status">${roomFilters()}</div></div><span id="room-count" class="visually-hidden" aria-live="polite"></span><div class="room-list" id="room-list">${filteredRooms()}</div></div><div class="app-bottom"><button class="primary full" data-action="new-request">${icon('plus')} Request cleaning</button></div>${nurseNav()}`;
 }
 
 function nurseRequests() {
   const jobs=Domain.myRequests(state,requestsTab),active=Domain.myRequests(state).length;
-  return `<div class="app-content"><div class="segmented" role="group" aria-label="My request status"><button data-request-tab="active" class="${requestsTab==='active'?'selected':''}">Active ${active}</button><button data-request-tab="completed" class="${requestsTab==='completed'?'selected':''}">Completed</button></div><div class="request-list">${jobs.map(j=>`<article class="my-request-card">${j.status==='complete'?`<div class="my-request-body"><span class="room-info"><strong>Room ${j.room_id}</strong><small>${roomFor(j).unit}</small><small>Cleaned by ${esc(workerFor(j)?.name||'EVS')}</small></span><span class="room-state"><small class="cleaned-on">${cleanedStamp(j.completed_at)}</small><button class="report-issue-muted" data-action="begin-report" data-job="${j.id}">Report an issue</button></span></div>`:`<button class="my-request-body" data-room="${j.room_id}"><span class="room-info"><strong>Room ${j.room_id}</strong><small>${roomFor(j).unit} · ${state.classes[j.cleaning_class].label}</small>${j.priority==='urgent'?'<small class="priority-label">Urgent</small>':''}</span><span class="room-state">${badge(j.status)}${j.estimated_finish!=null?`<small data-estimate="${j.id}" data-estimate-prefix="Est. finish ">Est. finish ${estimate(j)}</small>`:''}</span></button><div class="request-card-actions"><button class="text-button" data-action="edit-request" data-job="${j.id}">Edit</button><button class="text-button" data-action="begin-report" data-job="${j.id}">Report an issue</button></div>`}</article>`).join('')||`<p class="filter-empty">No ${requestsTab==='active'?'active':'completed'} requests.</p>`}</div></div><div class="app-bottom"><button class="primary full" data-action="new-request">${icon('plus')} Request cleaning</button></div>${nurseNav()}`;
+  return `<div class="app-content">${nurseContext()}<div class="segmented" role="group" aria-label="My request status"><button data-request-tab="active" class="${requestsTab==='active'?'selected':''}">Active ${active}</button><button data-request-tab="completed" class="${requestsTab==='completed'?'selected':''}">Completed</button></div><div class="request-list">${jobs.map(j=>`<article class="my-request-card">${j.status==='complete'?`<div class="my-request-body"><span class="room-info"><strong>Room ${j.room_id}</strong><small>${roomFor(j).unit}</small><small>Cleaned by ${esc(workerFor(j)?.name||'EVS')}</small></span><span class="room-state"><small class="cleaned-on">${cleanedStamp(j.completed_at)}</small><button class="report-issue-muted" data-action="begin-report" data-job="${j.id}">Report an issue</button></span></div>`:`<button class="my-request-body" data-room="${j.room_id}"><span class="room-info"><strong>Room ${j.room_id}</strong><small>${roomFor(j).unit} · ${state.classes[j.cleaning_class].label}</small>${j.priority==='urgent'?'<small class="priority-label">Urgent</small>':''}</span><span class="room-state">${badge(j.status)}${j.estimated_finish!=null?`<small data-estimate="${j.id}" data-estimate-prefix="Est. finish ">Est. finish ${estimate(j)}</small>`:''}</span></button><div class="request-card-actions"><button class="text-button" data-action="edit-request" data-job="${j.id}">Edit</button><button class="text-button" data-action="begin-report" data-job="${j.id}">Report an issue</button></div>`}</article>`).join('')||`<p class="filter-empty">No ${requestsTab==='active'?'active':'completed'} requests.</p>`}</div></div><div class="app-bottom"><button class="primary full" data-action="new-request">${icon('plus')} Request cleaning</button></div>${nurseNav()}`;
 }
 
 function ppeChip(p) {
@@ -232,6 +239,9 @@ function mainMenuView() {
 function workerPickerView() {
   return `<div class="app-content"><h2 class="worker-picker-question">Which EVS worker are you?</h2><div class="demo-options worker-demo-options">${state.workers.map(w=>`<button class="demo-option worker-demo-choice" data-demo-worker="${w.id}"><span>${esc(w.name)} (${esc(w.assigned_floor)})</span></button>`).join('')}</div></div>`;
 }
+function nursePickerView() {
+  return `<div class="app-content"><h2 class="worker-picker-question">Which nurse are you?</h2><div class="demo-options worker-demo-options">${state.nurses.map(n=>`<button class="demo-option worker-demo-choice" data-demo-nurse="${n.id}"><span>${esc(n.name)} (${esc(n.assigned_floor)})</span></button>`).join('')}</div></div>`;
+}
 function taskSummary(job,includePPE=false,admin=false) {
   const room=roomFor(job);
   return `<span class="task-title-row"><strong>Room ${room.id}</strong>${badge(job.status)}</span><span class="task-meta">${room.unit} · ${state.classes[job.cleaning_class].label}</span>${scheduledLabel(job)}${job.priority==='urgent'?'<span class="task-urgency">Urgent</span>':''}${includePPE?`<span class="task-ppe">${job.ppe.length?job.ppe.map(ppeChip).join(''):'<span>No PPE required</span>'}</span>`:''}${admin?`<span class="task-owner">${esc(workerFor(job)?.name||'Unassigned')}</span>`:''}`;
@@ -240,7 +250,7 @@ function evsView() {
   const worker=state.workers.find(w=>w.id===selectedWorker),tasks=Domain.requestedTasks(state,selectedWorker,taskScope),current=tasks.find(j=>j.status==='cleaning'),pending=tasks.filter(j=>j.status!=='cleaning');
   const card=j=>`<button class="task-card ${j.priority==='urgent'?'urgent':''}" data-task="${j.id}">${taskSummary(j,true)}</button>`;
   const groups=[['urgent',true,'Urgent · available now'],['urgent',false,'Urgent · available later'],['routine',true,'Available now'],['routine',false,'Available later']];
-  return `<div class="app-content"><p class="worker-context">${esc(worker.name)} · ${esc(worker.assigned_floor)}</p>${assignmentNotice()}${current?`<h2 class="section-label">Cleaning now</h2><div class="task-list current-task">${card(current)}</div>`:''}${groups.map(([priority,ready,title])=>{const list=pending.filter(j=>j.priority===priority&&(j.available_from<=now())===ready);return list.length?`<h2 class="section-label">${title}</h2><div class="task-list">${list.map(card).join('')}</div>`:'';}).join('')}${!tasks.length?`<div class="empty-state"><h2>${taskScope==='mine'?`No tasks for ${esc(worker.assigned_floor)}.`:'No requested tasks.'}</h2>${taskScope==='mine'?'<p>Choose Show All to see other floors.</p>':''}</div>`:''}</div>`;
+  return `<div class="app-content"><p class="worker-context">${esc(worker.name)} · ${esc(worker.assigned_floor)}</p>${assignmentNotice()}${current?`<h2 class="section-label">Cleaning now</h2><div class="task-list current-task">${card(current)}</div>`:''}${groups.map(([priority,ready,title])=>{const list=pending.filter(j=>j.priority===priority&&(j.available_from<=now())===ready);return list.length?`<h2 class="section-label">${title}</h2><div class="task-list">${list.map(card).join('')}</div>`:'';}).join('')}${!tasks.length?`<div class="empty-state"><h2>${taskScope!=='all'?`No tasks for ${esc(taskScope==='mine'?worker.assigned_floor:taskScope)}.`:'No requested tasks.'}</h2>${taskScope!=='all'?'<p>Choose Show All to see other floors.</p>':''}</div>`:''}</div>`;
 }
 
 function currentTask() {return state.jobs.find(j=>j.id===selectedTask);}
@@ -252,16 +262,21 @@ function evsDetail() {
 }
 
 function adminNav() {
-  const selected=['task','assign-worker'].includes(screen)?'tasks':screen==='worker-profile'?'workers':screen.startsWith('feedback')?'feedback':screen;
-  return `<nav class="app-nav admin-nav" aria-label="EVS admin navigation">${[['tasks','Jobs'],['workers','Workers'],['feedback','Feedback'],['settings','Settings']].map(([id,title])=>`<button data-admin-screen="${id}" class="${id===selected?'selected':''}" ${id===selected?'aria-current="page"':''}>${title}</button>`).join('')}</nav>`;
+  const selected=['task','assign-worker'].includes(screen)?'tasks':['worker-profile','nurse-profile'].includes(screen)?'workers':screen.startsWith('feedback')?'feedback':screen;
+  return `<nav class="app-nav admin-nav" aria-label="EVS admin navigation">${[['tasks','Jobs'],['workers','Staff'],['feedback','Feedback'],['settings','Settings']].map(([id,title])=>`<button data-admin-screen="${id}" class="${id===selected?'selected':''}" ${id===selected?'aria-current="page"':''}>${title}</button>`).join('')}</nav>`;
 }
 
 function adminWorkers() {
-  return `<div class="app-content"><div class="task-list">${state.workers.map(w=>`<button class="employee-card worker-floor-card" data-worker-profile="${w.id}"><span><strong>${esc(w.name)}</strong><small>${esc(w.assigned_floor)}</small></span><span class="employee-action">Change floor</span></button>`).join('')}</div></div>${adminNav()}`;
+  const nurses=staffType==='nurses',people=nurses?state.nurses:state.workers;
+  return `<div class="app-content"><div class="feedback-type-tabs staff-type-tabs" role="group" aria-label="Staff type">${[['evs','EVS Workers'],['nurses','Nurses']].map(([type,title])=>`<button data-staff-type="${type}" aria-pressed="${staffType===type}" class="${staffType===type?'selected':''}">${title}</button>`).join('')}</div><div class="task-list">${people.map(person=>`<button class="employee-card worker-floor-card" data-${nurses?'nurse':'worker'}-profile="${person.id}"><span><strong>${esc(person.name)}</strong><small>${esc(person.assigned_floor)}</small></span><span class="employee-action">Change floor</span></button>`).join('')}</div></div>${adminNav()}`;
 }
 function adminWorkerProfile() {
   const worker=state.workers.find(w=>w.id===selectedAdminWorker);if(!worker)return `<div class="app-content">Worker not found.</div>${adminNav()}`;
   return `<div class="app-content"><div class="form-field"><label for="worker-floor">Assigned floor</label><select id="worker-floor">${Object.keys(state.settings.floor_instructions).map(floor=>`<option value="${esc(floor)}" ${floor===worker.assigned_floor?'selected':''}>${esc(floor)}</option>`).join('')}</select></div><p class="supporting-text">Changes save automatically. Jobs already assigned stay with this worker.</p></div>${adminNav()}`;
+}
+function adminNurseProfile() {
+  const nurse=state.nurses.find(n=>n.id===selectedAdminNurse);if(!nurse)return `<div class="app-content">Nurse not found.</div>${adminNav()}`;
+  return `<div class="app-content"><div class="form-field"><label for="nurse-floor">Assigned floor</label><select id="nurse-floor">${Object.keys(state.settings.floor_instructions).map(floor=>`<option value="${esc(floor)}" ${floor===nurse.assigned_floor?'selected':''}>${esc(floor)}</option>`).join('')}</select></div><p class="supporting-text">Changes save automatically. Existing requests stay under this nurse’s My Requests.</p></div>${adminNav()}`;
 }
 
 function adminTasks() {
@@ -290,12 +305,12 @@ function renderPhone() {
   const oldJob=$('[data-action="start"]')?.dataset.job;
   const confirmed=$('#ppe-confirmed')?.checked||false;
   let view;
-  if(role==='menu')view=screen==='worker-picker'?workerPickerView():mainMenuView();
+  if(role==='menu')view=screen==='worker-picker'?workerPickerView():screen==='nurse-picker'?nursePickerView():mainMenuView();
   else if(screen==='report-menu')view=reportMenu();
   else if(screen==='report-picker')view=reportPicker();
   else if(screen==='report-form')view=reportForm();
   else if(role==='evs')view=screen==='task'?evsDetail():evsView();
-  else if(role==='admin')view=screen==='workers'?adminWorkers():screen==='worker-profile'?adminWorkerProfile():screen==='settings'?adminSettings():screen==='task'?adminDetail():screen==='feedback'?feedbackView():screen==='feedback-report'?feedbackDetail():screen==='assign-worker'?assignmentView():screen==='feedback-summary'?feedbackSummaryView():screen==='feedback-group'?feedbackGroupView():adminTasks();
+  else if(role==='admin')view=screen==='workers'?adminWorkers():screen==='worker-profile'?adminWorkerProfile():screen==='nurse-profile'?adminNurseProfile():screen==='settings'?adminSettings():screen==='task'?adminDetail():screen==='feedback'?feedbackView():screen==='feedback-report'?feedbackDetail():screen==='assign-worker'?assignmentView():screen==='feedback-summary'?feedbackSummaryView():screen==='feedback-group'?feedbackGroupView():adminTasks();
   else view=['form','edit'].includes(screen)?requestForm():screen==='detail'?nurseDetail():screen==='requests'?nurseRequests():nurseRooms();
   $('#phone-app').innerHTML=appHeader()+view;
   if($('.app-content'))$('.app-content').scrollTop=scroll;
@@ -306,7 +321,7 @@ function renderPhone() {
 }
 function render() {if(!state)return;refreshClock();renderPhone();}
 function enterDemo(mode) {
-  if(mode==='evs'){role='menu';selectedTask=null;navigate('worker-picker');return;}
+  if(['evs','nurse'].includes(mode)){role='menu';selectedTask=null;navigate(mode==='evs'?'worker-picker':'nurse-picker');return;}
   role=mode;selectedTask=null;selectedWorker=state.settings.user_worker_id;navigate(mode==='nurse'?'rooms':mode==='menu'?'menu':'tasks');
 }
 
@@ -453,12 +468,20 @@ document.addEventListener('click',async(e)=>{
   if(el.dataset.demoWorker&&role==='menu'&&screen==='worker-picker'){
     if(await mutate('select-worker',{worker_id:el.dataset.demoWorker},'')){selectedWorker=state.settings.user_worker_id;selectedTask=null;taskScope='mine';role='evs';navigate('tasks');notifyWorker();}return;
   }
+  if(el.dataset.demoNurse&&role==='menu'&&screen==='nurse-picker'){
+    const switching=el.dataset.demoNurse!==state.settings.nurse_id;
+    if(await mutate('select-nurse',{nurse_id:el.dataset.demoNurse},'')){
+      nurseScope='mine';roomSearch='';statusFilter='all';if(switching)requestsTab='active';selectedRoom=null;editingJob=null;role='nurse';navigate('rooms');
+    }return;
+  }
   if(el.dataset.action==='main-menu'){closeModal();enterDemo('menu');return;}
   if(el.dataset.filter){statusFilter=el.dataset.filter;renderRoomList();return;}
   if(el.dataset.requestTab){requestsTab=el.dataset.requestTab;if(requestsTab==='completed')await mutate('seen-completions',{},'');render();return;}
   if(el.dataset.screen){if(role==='nurse'&&el.dataset.screen==='requests'&&requestsTab==='completed')await mutate('seen-completions',{},'');navigate(el.dataset.screen);return;}
   if(el.dataset.adminScreen){navigate(el.dataset.adminScreen);return;}
-  if(el.dataset.workerProfile&&role==='admin'){selectedAdminWorker=el.dataset.workerProfile;navigate('worker-profile');return;}
+  if(el.dataset.staffType&&role==='admin'&&screen==='workers'&&['evs','nurses'].includes(el.dataset.staffType)){staffType=el.dataset.staffType;navigate('workers');return;}
+  if(el.dataset.workerProfile&&role==='admin'){staffType='evs';selectedAdminWorker=el.dataset.workerProfile;navigate('worker-profile');return;}
+  if(el.dataset.nurseProfile&&role==='admin'){staffType='nurses';selectedAdminNurse=el.dataset.nurseProfile;navigate('nurse-profile');return;}
   if(el.dataset.feedbackType){feedbackType=el.dataset.feedbackType;renderPhone();return;}
   if(el.dataset.feedbackFilter){feedbackFilter=el.dataset.feedbackFilter;renderPhone();return;}
   if(el.hasAttribute('data-back-tasks')){selectedTask=null;navigate('tasks');return;}
@@ -510,7 +533,7 @@ document.addEventListener('change',async(e)=>{
   if(el.id==='bold-colours'){colourScheme=el.checked?'bold':'original';applyColourScheme();return;}
   if(el.id==='request-floor'&&screen==='form'){requestFloor=el.value;updateRequestRooms();}
   if(el.id==='request-room')selectedRoom=el.value||null;
-  if(el.id==='unit-filter'){roomUnit=el.value;renderRoomList();}
+  if(el.id==='unit-filter'){nurseScope=el.value;renderRoomList();}
   if(el.id==='ppe-confirmed')updateStartButton();
   if(el.id==='availability-option'){updateAvailabilityFields();if(el.value==='custom')ensureAvailabilityVisible();}
   if(el.id==='defaults-unit'){adminUnit=el.value;$('#floor-instructions').value=state.settings.floor_instructions[adminUnit];if($('#form-error'))$('#form-error').hidden=true;}
@@ -528,6 +551,9 @@ document.addEventListener('change',async(e)=>{
   if(el.id==='task-scope'&&role==='evs'&&screen==='tasks'){taskScope=el.value;renderPhone();$('#task-scope')?.focus();}
   if(el.id==='worker-floor'&&role==='admin'&&screen==='worker-profile'){
     if(!await mutate('worker-floor',{worker_id:selectedAdminWorker,floor:el.value},'Floor assignment saved'))el.value=state.workers.find(w=>w.id===selectedAdminWorker)?.assigned_floor||'';
+  }
+  if(el.id==='nurse-floor'&&role==='admin'&&screen==='nurse-profile'){
+    if(!await mutate('nurse-floor',{nurse_id:selectedAdminNurse,floor:el.value},'Floor assignment saved'))el.value=state.nurses.find(n=>n.id===selectedAdminNurse)?.assigned_floor||'';
   }
   if(['finish-now','finish-earlier'].includes(el.id)){const earlier=el.id==='finish-earlier'&&el.checked;$('#handoff-time').hidden=!earlier;$('#completion-time').disabled=!earlier;}
 });

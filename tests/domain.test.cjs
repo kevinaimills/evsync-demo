@@ -8,6 +8,50 @@ const request=(s=fresh(),extra={},at=s.settings.now)=>cmd(s,'request',{room_id:'
 const start=(s,id='J001',at=s.settings.now)=>cmd(s,'start',{job_id:id,ppe_confirmed:true},at);
 const finish=(s,id='J001',at=s.settings.now)=>cmd(s,'complete',{job_id:id,checks_confirmed:true},at);
 
+test('Nurse and EVS scopes support each named floor without changing staff coverage',()=>{
+ let s=fresh();for(const room_id of['4100','4127','2150'])s=request(s,{room_id});const before=JSON.stringify(s);
+ for(const[floor,jobId,count]of[['Cardiology','J001',21],['Oncology','J002',20],['Pediatrics','J003',21]]){
+  const rooms=D.nurseRooms(s,D.NURSE_ID,floor);assert.equal(rooms.length,count);assert.ok(rooms.every(r=>r.unit===floor));assert.deepEqual(D.requestedTasks(s,'maya',floor).map(j=>j.id),[jobId]);
+ }
+ assert.equal(D.nurseRooms(s,D.NURSE_ID,'all').length,62);assert.equal(D.requestedTasks(s,'maya','all').length,3);assert.equal(JSON.stringify(s),before);
+});
+test('named EVS scopes keep own assignments and active cleaning visible but hide another worker’s jobs',()=>{
+ let s=fresh();for(const room_id of['4100','4127','2150','4101'])s=request(s,{room_id});s=cmd(s,'assign',{job_id:'J002',worker_id:'maya'});s=start(s,'J003');s=cmd(s,'assign',{job_id:'J004',worker_id:'sam'});
+ assert.deepEqual(new Set(D.requestedTasks(s,'maya','Oncology').map(j=>j.id)),new Set(['J002','J003']));assert.deepEqual(new Set(D.requestedTasks(s,'maya','Cardiology').map(j=>j.id)),new Set(['J001','J002','J003']));
+ for(const floor of['Cardiology','Oncology','Pediatrics'])assert.ok(!D.requestedTasks(s,'maya',floor).some(j=>j.id==='J004'));
+});
+
+test('three nurses start with clinical floor assignments and the demo request belongs to Nurse 1',()=>{
+ const s=D.newState(T);assert.deepEqual(s.nurses.map(n=>[n.id,n.name,n.assigned_floor]),[[D.NURSE_ID,'Nurse 1','Pediatrics'],['nurse-2','Nurse 2','Cardiology'],['nurse-3','Nurse 3','Oncology']]);assert.equal(D.nurseName(s),'Nurse 1');assert.equal(job(s).requester_id,D.NURSE_ID);
+ for(const n of s.nurses){assert.ok(D.nurseRooms(s,n.id).every(r=>r.unit===n.assigned_floor));assert.equal(D.nurseRooms(s,n.id).length,n.assigned_floor==='Oncology'?20:21);}
+ assert.equal(D.nurseRooms(s,D.NURSE_ID,'all').length,62);assert.throws(()=>D.nurseRooms(s,D.NURSE_ID,'invalid'),D.DomainError);
+ const exported=D.exportData(s);exported.nurses[0].assigned_floor='Oncology';assert.equal(s.nurses[0].assigned_floor,'Pediatrics');
+});
+test('nurse floor assignments validate atomically, log changes and leave workers and jobs alone',()=>{
+ const original=D.newState(T),before=JSON.stringify({workers:original.workers,jobs:original.jobs,reports:original.reports}),s=cmd(original,'nurse-floor',{nurse_id:'nurse-2',floor:'Pediatrics'},T+M);
+ assert.equal(s.nurses[1].assigned_floor,'Pediatrics');assert.equal(original.nurses[1].assigned_floor,'Cardiology');assert.equal(JSON.stringify({workers:s.workers,jobs:s.jobs,reports:s.reports}),before);assert.equal(s.settings.nurse_id,D.NURSE_ID);
+ const e=s.events.at(-1);assert.equal(e.kind,'nurse-floor');assert.equal(e.actor,'EVS Admin');assert.equal(e.at,T+M);assert.equal(e.details.nurse_id,'nurse-2');assert.deepEqual(e.changes.assigned_floor,{before:'Cardiology',after:'Pediatrics'});
+ const saved=JSON.stringify(s);for(const payload of[{nurse_id:'missing',floor:'Pediatrics'},{nurse_id:'nurse-2',floor:'Invalid'},{nurse_id:'nurse-2',floor:2}])assert.throws(()=>cmd(s,'nurse-floor',payload),D.DomainError);assert.equal(JSON.stringify(s),saved);
+ assert.equal(cmd(s,'nurse-floor',{nurse_id:'nurse-2',floor:'Pediatrics'}).events.length,s.events.length);assert.deepEqual(cmd(s,'reset').nurses,original.nurses);
+});
+test('nurse selection scopes My Requests and completion acknowledgements without changing EVS identity',()=>{
+ let s=D.newState(T);s=cmd(s,'select-nurse',{nurse_id:'nurse-2'});assert.equal(D.myRequests(s).length,0);s=request(s,{room_id:'4100'});assert.equal(job(s,'J002').requester_id,'nurse-2');
+ s=cmd(s,'select-nurse',{nurse_id:'nurse-3'});s=request(s,{room_id:'4127'});assert.deepEqual(D.myRequests(s).map(j=>j.id),['J003']);assert.equal(s.settings.user_worker_id,D.USER_WORKER_ID);
+ s=finish(start(s,'J002'),'J002',T+M);s=cmd(s,'select-nurse',{nurse_id:'nurse-2'});assert.deepEqual(D.myRequests(s,'completed').map(j=>j.id),['J002']);assert.equal(D.unreadCompletions(s).length,1);s=cmd(s,'seen-completions');assert.equal(job(s,'J002').completion_seen_at,T+M);
+ s=cmd(s,'select-nurse',{nurse_id:D.NURSE_ID});assert.deepEqual(D.myRequests(s).map(j=>j.id),['J001']);const before=JSON.stringify(s);assert.throws(()=>cmd(s,'select-nurse',{nurse_id:'missing'}),D.DomainError);assert.equal(JSON.stringify(s),before);
+});
+test('reports and request audit events retain the selected nurse identity',()=>{
+ let s=cmd(fresh(),'select-nurse',{nurse_id:'nurse-2'});s=request(s,{room_id:'4100'});s=cmd(s,'report',{reporter_role:'nurse',job_id:'J001',description:'Please retain reusable equipment.'});s=cmd(s,'edit',{job_id:'J001',notes:'Clean equipment for reuse.'});
+ assert.equal(s.events.find(e=>e.kind==='request').actor,'Nurse 2');assert.equal(s.events.at(-1).actor,'Nurse 2');assert.equal(s.reports[0].reporter_id,'nurse-2');assert.equal(s.reports[0].reporter_name,'Nurse 2');
+ s=cmd(s,'select-nurse',{nurse_id:'nurse-3'});s=cmd(s,'report',{reporter_role:'nurse',description:'A general concern.'});assert.equal(s.reports[1].reporter_id,'nurse-3');assert.equal(s.reports[1].reporter_name,'Nurse 3');assert.equal(s.reports[0].reporter_name,'Nurse 2');
+ s=cmd(s,'cancel',{job_id:'J001'});assert.equal(s.events.at(-1).actor,'Nurse 3');assert.equal(job(s).requester_id,'nurse-2');
+});
+test('changing nurse coverage preserves active and completed requests from previous floors',()=>{
+ let s=finish(start(D.newState(T)),'J001',T+M);s=request(s,{room_id:'4100'});const before=JSON.stringify(s.jobs);s=cmd(s,'nurse-floor',{nurse_id:D.NURSE_ID,floor:'Oncology'});
+ assert.ok(D.nurseRooms(s).every(r=>r.unit==='Oncology'));assert.deepEqual(D.myRequests(s).map(j=>j.id),['J002']);assert.deepEqual(D.myRequests(s,'completed').map(j=>j.id),['J001']);assert.equal(JSON.stringify(s.jobs),before);
+ s=cmd(s,'select-nurse',{nurse_id:'nurse-2'});assert.equal(D.myRequests(s).length,0);assert.throws(()=>request(s,{room_id:'4100'}),/already has an active/);
+});
+
 test('every demo worker starts with one clinical floor and Cardiology has two workers',()=>{
  const s=fresh();assert.deepEqual(s.workers.map(w=>[w.id,w.assigned_floor]),[['maya','Cardiology'],['sam','Cardiology'],['jordan','Pediatrics'],['avery','Oncology']]);
  assert.deepEqual(s.workers.reduce((counts,w)=>(counts[w.assigned_floor]=(counts[w.assigned_floor]||0)+1,counts),{}),{Cardiology:2,Pediatrics:1,Oncology:1});
@@ -218,7 +262,7 @@ test('room-only reports work without creating a cleaning order; linked units can
 test('invalid reports fail atomically and reporting timestamps come from the action clock',()=>{
  const s=request(),before=JSON.stringify(s);
  for(const extra of[{reporter_role:'admin'},{description:''},{description:'x'.repeat(1201)},{category:'invalid'},{unit:'Unknown'},{job_id:'missing'}])assert.throws(()=>report(s,extra),D.DomainError);
- assert.equal(JSON.stringify(s),before);const a=report(s,{at:T-1000},T+M);assert.equal(a.reports[0].at,T+M);assert.equal(a.reports[0].reporter_name,'Nurse Demo');
+ assert.equal(JSON.stringify(s),before);const a=report(s,{at:T-1000},T+M);assert.equal(a.reports[0].at,T+M);assert.equal(a.reports[0].reporter_name,'Nurse 1');
 });
 test('reports can be reviewed, resolved, and reopened while preserving original content',()=>{
  let s=report(request());s=cmd(s,'report-status',{report_id:'R001',status:'reviewed'},T+M);assert.equal(s.reports[0].reviewed_at,T+M);
@@ -301,7 +345,7 @@ test('failed handoffs roll back completion, issue reports, release, and next-tas
 test('an unfinished handoff requires an explanation even when the next task is available',()=>{
  let s=start(request());s=request(s,{room_id:'4100'});assert.throws(()=>cmd(s,'handoff',{previous_job_id:'J001',next_job_id:'J002',resolution:'release',reason:'',ppe_confirmed:true}),D.DomainError);
 });
-test('My requests and completion indicators are scoped to the current demo nurse',()=>{
+test('My Requests and completion indicators are scoped to the current demo nurse',()=>{
  let s=request();s=finish(start(s),'J001',T+M);s=request(s,{room_id:'4100',requester_id:'another-nurse'});s=finish(start(s,'J002'),'J002',T+2*M);
  assert.deepEqual(D.myRequests(s,'completed').map(j=>j.id),['J001']);assert.equal(D.myRequests(s).length,0);assert.equal(D.unreadCompletions(s).length,1);
  const count=s.events.length;s=cmd(s,'seen-completions');assert.equal(D.unreadCompletions(s).length,0);assert.equal(s.events.length,count);assert.equal(job(s,'J002').completion_seen_at,null);
@@ -328,10 +372,10 @@ test('empty performance data is unavailable rather than a fabricated zero, and c
 test('audit records keep before/after values, actors, reasons, and original request evidence',()=>{
  let s=request(fresh(),{ppe:['Gloves']});s=cmd(s,'edit',{job_id:'J001',priority:'urgent',ppe:[],notes:'New instruction.'});s=cmd(s,'estimate',{job_id:'J001',minutes:25,reason:'More work.'});
  const edit=s.events.find(e=>e.kind==='edit'),estimate=s.events.find(e=>e.kind==='estimate');assert.deepEqual(edit.changes.priority,{before:'routine',after:'urgent'});assert.deepEqual(edit.changes.ppe,{before:['Gloves'],after:[]});
- assert.equal(edit.actor,'Nurse Demo');assert.equal(estimate.actor,'EVS worker 1');assert.equal(estimate.details.reason,'More work.');assert.deepEqual(s.events.find(e=>e.kind==='request').details.ppe,['Gloves']);
+ assert.equal(edit.actor,'Nurse 1');assert.equal(estimate.actor,'EVS worker 1');assert.equal(estimate.details.reason,'More work.');assert.deepEqual(s.events.find(e=>e.kind==='request').details.ppe,['Gloves']);
 });
 test('export includes reports, recommendations, jobs, settings, and activity as an independent snapshot',()=>{
- const s=analyze(cmd(request(),'sample-feedback')),out=D.exportData(s);assert.equal(out.session_only,true);assert.equal(out.version,'0.22');assert.equal(out.reports.length,5);assert.equal(out.recommendations.length,1);
+ const s=analyze(cmd(request(),'sample-feedback')),out=D.exportData(s);assert.equal(out.session_only,true);assert.equal(out.version,'0.24');assert.equal(out.reports.length,5);assert.equal(out.recommendations.length,1);
  out.reports[0].description='Changed copy';assert.notEqual(s.reports[0].description,'Changed copy');assert.equal(out.exported_at,new Date(T).toISOString());
  const reset=cmd(s,'reset');assert.equal(reset.reports.length,0);assert.equal(reset.recommendations.length,0);assert.equal(reset.jobs.length,1);
 });
