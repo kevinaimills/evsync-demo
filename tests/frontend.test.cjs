@@ -46,7 +46,7 @@ function harness(at=T,{blank=false}={}){
  const fail=()=>{throw new Error('Unexpected network or persistence access');};
  const ctx=vm.createContext({document,console,Date:ClockDate,FormData:FormDataAdapter,setTimeout(){},clearTimeout(){},
   setInterval(fn,delay){intervals.push({fn,delay});},requestAnimationFrame(fn){frames.push(fn);},fetch:fail,localStorage:new Proxy({},{get:fail}),sessionStorage:new Proxy({},{get:fail})});
- vm.runInContext(fs.readFileSync(path.join(ROOT,'domain.js'),'utf8'),ctx);vm.runInContext(fs.readFileSync(path.join(ROOT,'app.js'),'utf8'),ctx);
+ vm.runInContext(fs.readFileSync(path.join(ROOT,'domain.js'),'utf8'),ctx);vm.runInContext(fs.readFileSync(path.join(ROOT,'analytics.js'),'utf8'),ctx);vm.runInContext(fs.readFileSync(path.join(ROOT,'app.js'),'utf8'),ctx);
  const run=source=>vm.runInContext(source,ctx);
  if(blank)run('simulation=Domain.newState(Date.now(),{seedDemo:false});state=Domain.snapshot(simulation);render();');
  async function click(dataset){const el=dataset.action==='start'&&nodes.has('start-job')?nodes.get('start-job'):node();el.dataset={...el.dataset,...dataset};await listeners.click({target:el});}
@@ -72,6 +72,69 @@ async function start(h,id='J001'){await h.change('ppe-confirmed',true);await h.c
 
 const requestFields=(extra={})=>{const data={room_id:'4100',cleaning_class:'basic',priority:'routine',ppe:[],notes:'',availability_option:'now',...extra};if(extra.availability_mode)data.availability_option=extra.availability_mode==='later'?'custom':'now';delete data.availability_mode;return data;};
 const actionArea=h=>h.html().slice(h.html().indexOf('worker-action-area'));
+
+async function openAnalytics(h,{sample=false}={}){await h.click({demo:'admin'});await h.click({adminScreen:'feedback'});await h.click({feedbackType:'statistics'});if(sample)await h.click({action:'load-statistics'});}
+test('timing summaries stay separate from job lists and show the calculated values without graphs',async()=>{
+ const h=harness();await openAnalytics(h,{sample:true});await h.change('analytics-period','all');
+ for(const metric of['wait','clean','basic','extra','turnaround']){
+  await h.click({analyticsMetric:metric});const html=h.html(),summary=html.match(/<section class="analytics-summary"[^>]*>([\s\S]*?)<\/section>/)[1];
+  assert.match(html,/aria-label="Summary statistics"/);const values=JSON.parse(h.run(`JSON.stringify(Analytics.measure(analyticsQuery().rows,"${metric}"))`));
+  for(const[label,key]of[['Median','median'],['Mean','mean'],['Standard deviation','sd'],['90th percentile','p90']])assert.ok(summary.includes(`<dt>${label}</dt><dd>${h.run(`minutes(${values[key]})`)}</dd>`));
+  assert.ok(summary.includes(`${values.n} jobs`));assert.ok(!/data-analytics-job|<figure|<svg/.test(summary));assert.ok(html.indexOf('</section>')<html.indexOf('Longest times first'));assert.ok(!/analytics-chart|job-distribution|floor-distribution|data-distribution-/.test(html));
+  assert.equal([...html.matchAll(/data-analytics-job=/g)].length,values.n);
+ }
+});
+test('completed-job counts replace the donut and keep floor filters and job timelines',async()=>{
+ const h=harness();await openAnalytics(h,{sample:true});await h.change('analytics-period','all');await h.click({analyticsMetric:'count'});assert.match(h.html(),/aria-label="Completed job count"/);assert.ok(h.html().includes('<strong>72</strong><span>jobs cleaned</span>'));assert.ok(!/floor-distribution|data-distribution-|<figure/.test(h.html()));assert.equal([...h.html().matchAll(/data-analytics-job=/g)].length,72);
+ await h.click({screen:'analytics'});await h.change('analytics-unit','Oncology');await h.click({analyticsMetric:'count'});assert.ok(h.html().includes('<strong>24</strong><span>jobs cleaned</span>'));assert.equal([...h.html().matchAll(/data-analytics-job=/g)].length,24);const id=h.html().match(/data-analytics-job="([^"]+)"/)[1];await h.click({analyticsJob:id});assert.equal(h.run('screen'),'analytics-job');await h.click({screen:'analytics-metric'});await h.click({screen:'analytics'});assert.equal(h.nodes.get('analytics-unit').value,'Oncology');
+});
+test('Reports and Delays have no suggestion entry or retired draft screen while manual editing remains',async()=>{
+ const h=harness();await sampleSummary(h);await openSummaryGroup(h,'R001');assert.ok(!/Suggest floor instruction|instruction-suggest/.test(h.html()));await h.click({viewReport:'R001'});assert.ok(!h.html().includes('Suggest floor instruction'));const before=h.run('JSON.stringify(simulation)');await h.click({action:'suggest-floor-instructions'});assert.equal(h.run('JSON.stringify(simulation)'),before);await h.click({screen:'floor-draft'});assert.equal(h.run('screen'),'feedback');assert.ok(!h.html().includes('instruction-draft-form'));await h.click({feedbackType:'delays'});await h.click({action:'sample-delays'});await h.click({viewDelay:'D001'});assert.ok(!h.html().includes('Suggest floor instruction'));await h.click({adminScreen:'settings'});assert.ok(h.nodes.has('floor-instructions'));assert.ok(h.nodes.has('floor-character-count'));
+});
+test('the Analytics navigation remembers Reports, Delays or Statistics and preserves Statistics filters',async()=>{
+ const h=harness();await openAnalytics(h,{sample:true});await h.change('analytics-unit','Oncology');await h.change('analytics-period','all');await h.click({adminScreen:'tasks'});await h.click({adminScreen:'feedback'});assert.equal(h.run('screen'),'analytics');assert.equal(h.nodes.get('analytics-unit').value,'Oncology');assert.equal(h.nodes.get('analytics-period').value,'all');await h.click({feedbackType:'delays'});assert.equal(h.run('screen'),'feedback');assert.match(h.html(),/data-feedback-type="delays" aria-pressed="true"/);await h.click({adminScreen:'tasks'});await h.click({adminScreen:'feedback'});assert.equal(h.run('screen'),'feedback');assert.equal(h.run('feedbackType'),'delays');
+});
+test('historical delay explanations can be summarized and resolved without altering instructions',async()=>{
+ const h=harness();await openAnalytics(h,{sample:true});await h.click({feedbackType:'delays'});await h.change('feedback-timeframe','all');const id=h.run('state.delays.find(r=>r.origin==="statistics"&&r.direction==="extended").id');assert.ok(h.html().includes(`data-view-delay="${id}"`));await h.click({action:'summarize-feedback'});await openSummaryGroup(h,id);await h.click({action:'review-summary-group',status:'resolved'});assert.equal(h.run(`state.delays.find(r=>r.id==="${id}").status`),'resolved');assert.ok(!h.html().includes('Suggest floor instruction'));assert.equal(h.run('state.jobs.length'),1);
+});
+
+test('Analytics contains Reports, Delays and Statistics, with no separate entry on Jobs',async()=>{
+ const h=harness();await h.click({demo:'admin'});assert.ok(!h.html().includes('analytics-entry'));assert.match(h.html(),/data-admin-screen="feedback"[^>]*>Analytics<\/button>/);await h.click({adminScreen:'feedback'});assert.deepEqual([...h.html().matchAll(/data-feedback-type="([^"]+)"/g)].map(m=>m[1]),['reports','delays','statistics']);await h.click({feedbackType:'statistics'});assert.equal(h.run('screen'),'analytics');assert.ok(h.html().includes('Time until started'));assert.ok(h.html().includes('Median Job Length'));assert.ok(h.html().includes('Load sample statistics'));assert.match(h.html(),/data-admin-screen="feedback" class="selected"/);assert.ok(!h.html().includes('class="back-button"'));assert.equal(h.run('analyticsQuery().count'),0);
+});
+
+test('sample statistics adds historical examples and shared feedback without changing active work',async()=>{
+ const h=harness();const before=h.run('JSON.stringify({jobs:state.jobs,rooms:state.rooms,workers:state.workers,nurses:state.nurses,notifications:state.notifications})');await openAnalytics(h,{sample:true});await h.change('analytics-period','all');assert.equal(h.run('analyticsQuery().count'),72);assert.ok(!h.html().includes('Load sample statistics'));assert.ok(!/Use this demo|Use sample data|analytics-source/.test(h.html()));assert.equal(h.run('JSON.stringify({jobs:state.jobs,rooms:state.rooms,workers:state.workers,nurses:state.nurses,notifications:state.notifications})'),before);assert.ok(h.run('state.reports.some(r=>r.origin==="statistics")'));assert.ok(h.run('state.delays.some(r=>r.origin==="statistics")'));
+ await worker(h);await start(h);await h.click({action:'complete-job',job:'J001'});await openAnalytics(h);assert.equal(h.run('analyticsQuery().count'),73);
+});
+
+test('analytics filters, mean/SD details and job timeline preserve their navigation context',async()=>{
+ const h=harness();await openAnalytics(h,{sample:true});await h.change('analytics-unit','Pediatrics');await h.change('analytics-period','all');const n=h.run('analyticsQuery().count');assert.ok(n>0);await h.click({analyticsMetric:'wait'});
+ assert.equal(h.run('screen'),'analytics-metric');assert.ok(h.html().includes('Standard deviation'));assert.ok(h.html().includes('Mean'));assert.ok(h.html().includes('90th percentile'));assert.ok(h.html().includes('aria-label="Summary statistics"'));assert.ok(!h.html().includes('job-distribution'));assert.ok(h.html().includes('Longest times first'));const id=h.html().match(/data-analytics-job="([^"]+)"/)[1];await h.click({analyticsJob:id});assert.equal(h.run('screen'),'analytics-job');assert.ok(h.html().includes('Job timeline'));assert.ok(h.html().includes('Room available'));assert.match(h.html(),/data-screen="analytics-metric"/);
+ await h.click({screen:'analytics-metric'});await h.click({screen:'analytics'});assert.equal(h.nodes.get('analytics-unit').value,'Pediatrics');assert.equal(h.nodes.get('analytics-period').value,'all');assert.equal(h.run('analyticsQuery().count'),n);
+});
+test('analytics floor rows select that floor and Basic/Extra details use separate cohorts',async()=>{
+ const h=harness();await openAnalytics(h,{sample:true});await h.click({analyticsUnit:'Cardiology'});assert.equal(h.nodes.get('analytics-unit').value,'Cardiology');await h.click({analyticsMetric:'clean'});assert.ok(h.html().includes('data-analytics-metric="basic"'));await h.click({analyticsMetric:'basic'});const n=h.run('Analytics.measure(analyticsQuery().rows,"basic").n');assert.ok(h.html().includes(`${n} jobs`));assert.ok(h.html().includes('Basic Job Length'));await h.click({analyticsMetric:'extra'});assert.ok(h.html().includes('Extra Job Length'));
+});
+test('Statistics removes estimate accuracy, recurring-problem screens and repeated drill-down context',async()=>{
+ const h=harness();await openAnalytics(h,{sample:true});assert.ok(!/Estimate accuracy|Recurring problems|Medians by cleaning level|View completed jobs|Sample data ·/.test(h.html()));await h.click({analyticsMetric:'clean'});assert.ok(h.html().includes('Median Job Length'));assert.ok(!/Jobs completed in this period|All Floors|This month|Sample data ·|confidence interval/.test(h.html()));assert.ok(h.html().includes('Standard deviation describes how much variation there is in the data.'));
+ for(const retired of['analytics-accuracy','analytics-problems']){await h.click({screen:retired});assert.equal(h.run('screen'),'analytics');assert.ok(!/Estimate accuracy|Recurring problems/.test(h.html()));}
+});
+
+test('recurring sample issues use Reports summaries, review controls and linked job timelines',async()=>{
+ const h=harness();await openAnalytics(h,{sample:true});await h.click({feedbackType:'reports'});assert.equal(h.run('screen'),'feedback');assert.ok(h.html().includes('data-view-report="AR001"'));await h.click({action:'summarize-feedback'});await openSummaryGroup(h,'AR001');assert.ok(h.html().includes('data-view-report="AR001"'));await h.click({viewReport:'AR001'});assert.equal(h.run('screen'),'feedback-report');await h.change('report-status','reviewed');assert.equal(h.run('state.reports.find(r=>r.id==="AR001").status'),'reviewed');assert.ok(h.html().includes('data-analytics-job="AP001"'));await h.click({analyticsJob:'AP001'});assert.equal(h.run('screen'),'analytics-job');assert.match(h.html(),/data-screen="feedback-report"/);assert.ok(h.html().includes('Job timeline'));assert.ok(!/Sample data ·|First start forecast|Compared with start forecast/.test(h.html()));await h.click({screen:'feedback-report'});assert.equal(h.nodes.get('report-status').value,'reviewed');assert.equal(h.run('state.jobs.length'),1);
+});
+
+test('live Statistics and Delays share completed jobs and required estimate explanations',async()=>{
+ const h=harness();await worker(h);await start(h);h.advance(5*M);await h.click({action:'estimate-dialog',job:'J001'});await h.submit({minutes:'30',reason:'Needed supplies were unavailable.'},'estimate-form');h.advance(20*M);await h.click({action:'complete-job',job:'J001'});await openAnalytics(h);assert.equal(h.run('analyticsQuery().count'),1);await h.click({feedbackType:'delays'});assert.ok(h.html().includes('data-view-delay="D001"'));await h.click({action:'summarize-feedback'});await openSummaryGroup(h,'D001');await h.click({viewDelay:'D001'});assert.ok(h.html().includes('Needed supplies were unavailable.'));assert.ok(h.html().includes('data-admin-task="J001"'));await h.click({adminTask:'J001'});assert.equal(h.run('screen'),'task');assert.ok(h.html().includes('Required PPE'));
+});
+
+
+
+
+
+test('manual floor instruction edits have the same 300-character cap and preserve pasted content',async()=>{
+ const h=harness();await adminSettings(h);h.nodes.get('floor-instructions').value='x'.repeat(301);await h.listeners.input({target:h.nodes.get('floor-instructions')});assert.equal(h.nodes.get('floor-instructions-save').disabled,true);assert.equal(h.nodes.get('floor-character-count').textContent,'301 / 300 characters');assert.equal(h.nodes.get('floor-instructions').value.length,301);await h.submit({unit:'Pediatrics',instructions:'x'.repeat(301)},'floor-instructions-form');assert.notEqual(h.run('state.settings.floor_instructions.Pediatrics'),'x'.repeat(301));
+});
 
 test('the Nurse floor dropdown lists five choices and each unit filters its rooms',async()=>{
  const h=harness();await enterNurse(h,'nurse-demo','mine');assert.deepEqual([...h.html().matchAll(/<option value="([^"]+)"/g)].map(m=>m[1]),['mine','all','Cardiology','Oncology','Pediatrics']);const before=h.run('JSON.stringify(simulation)');
@@ -356,7 +419,7 @@ async function sampleSummary(h){await h.click({demo:'admin'});await h.click({adm
 async function openSummaryGroup(h,id){
  const index=h.run(`currentFeedbackSummary().groups.findIndex(g=>(g.report_ids||g.delay_ids).includes(${JSON.stringify(id)}))`);
  assert.ok(index>=0);assert.ok(h.html().includes(`data-summary-group="${index}"`));await h.click({summaryGroup:String(index)});
- assert.equal(h.run('screen'),'feedback-group');assert.ok(h.html().includes(`data-view-${id.startsWith('D')?'delay':'report'}="${id}"`));
+ assert.equal(h.run('screen'),'feedback-group');assert.ok(h.html().includes(`data-view-${h.run('currentFeedbackSummary().type')==='delays'?'delay':'report'}="${id}"`));
 }
 
 test('Nurse report entry opens both open orders and recent completed work',async()=>{

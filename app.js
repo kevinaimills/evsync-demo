@@ -1,5 +1,6 @@
 'use strict';
 const Domain = globalThis.EVSyncDomain;
+const Analytics = globalThis.EVSyncAnalytics;
 let simulation = null;
 let state = null;
 let role = 'menu';
@@ -30,6 +31,7 @@ let feedbackTimeframe='month';
 let selectedFeedbackSummary=null,assignmentFilter='available',assignmentJobId=null;
 let selectedSummaryGroup=null;
 let estimateJobId=null,pendingStart=null;
+let analyticsSection='reports',analyticsUnit='all',analyticsTimeframe='month',analyticsMetric='wait',analyticsSelectedRow=null,analyticsJobReturn='analytics-metric';
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -107,8 +109,10 @@ function appHeader() {
   if(role==='menu')return ['worker-picker','nurse-picker'].includes(screen)?`<header class="app-header"><div class="header-title"><button class="back-button" data-action="main-menu">${icon('back')} Back</button><h1>${screen==='nurse-picker'?'Nurse Demo':'EVS Worker Demo'}</h1></div></header>`:'<header class="app-header"><h1>Choose a demo</h1></header>';
   if(['report-menu','report-picker','report-form'].includes(screen))return `<header class="app-header"><div class="header-title"><button class="back-button" data-action="report-back">${icon('back')} Back</button><h1>Report issue</h1></div></header>`;
   if(role==='admin'){
-    const titles={tasks:'EVS Admin',workers:'Floor assignments','worker-profile':state.workers.find(w=>w.id===selectedAdminWorker)?.name,'nurse-profile':state.nurses.find(n=>n.id===selectedAdminNurse)?.name,feedback:'Feedback',settings:'Settings',task:'Room '+currentTask()?.room_id,'assign-worker':'Assign employee','feedback-report':feedbackType==='delays'?'Estimate change':'Issue report','feedback-summary':feedbackType==='delays'?'Delay summary':'Report summary','feedback-group':feedbackType==='delays'?'Source delays':'Source reports'};
-    const back={task:'tasks','worker-profile':'workers','nurse-profile':'workers','assign-worker':'task','feedback-report':reportAdminReturn,'feedback-summary':'feedback','feedback-group':'feedback-summary'}[screen];
+    const titles={tasks:'EVS Admin',workers:'Floor assignments','worker-profile':state.workers.find(w=>w.id===selectedAdminWorker)?.name,'nurse-profile':state.nurses.find(n=>n.id===selectedAdminNurse)?.name,feedback:'Analytics',settings:'Settings',task:'Room '+currentTask()?.room_id,'assign-worker':'Assign employee','feedback-report':feedbackType==='delays'?'Estimate change':'Issue report','feedback-summary':feedbackType==='delays'?'Delay summary':'Report summary','feedback-group':feedbackType==='delays'?'Source delays':'Source reports'};
+    Object.assign(titles,{analytics:'Analytics','analytics-metric':metricDefinitions[analyticsMetric].title,'analytics-job':'Job timeline'});
+    let back={task:'tasks','worker-profile':'workers','nurse-profile':'workers','assign-worker':'task','feedback-report':reportAdminReturn,'feedback-summary':'feedback','feedback-group':'feedback-summary'}[screen];
+    back=({'analytics-metric':'analytics','analytics-job':analyticsJobReturn})[screen]??back;
     return `<header class="app-header">${back?`<div class="header-title"><button class="back-button" data-screen="${back}">${icon('back')} Back</button><h1>${titles[screen]}</h1></div>`:`<h1>${titles[screen]||'EVS Admin'}</h1>`}</header>`;
   }
   if(role==='evs')return `<header class="app-header">${screen==='task'?`<button class="back-button" data-back-tasks>${icon('back')} Back</button><span class="identity-label">${currentWorkerName()}</span>`:`<h1>Tasks</h1><select id="task-scope" class="task-scope-select" aria-label="Task floor filter">${floorScopeOptions(taskScope)}</select>`}${reportHeaderButton()}</header>`;
@@ -262,8 +266,8 @@ function evsDetail() {
 }
 
 function adminNav() {
-  const selected=['task','assign-worker'].includes(screen)?'tasks':['worker-profile','nurse-profile'].includes(screen)?'workers':screen.startsWith('feedback')?'feedback':screen;
-  return `<nav class="app-nav admin-nav" aria-label="EVS admin navigation">${[['tasks','Jobs'],['workers','Staff'],['feedback','Feedback'],['settings','Settings']].map(([id,title])=>`<button data-admin-screen="${id}" class="${id===selected?'selected':''}" ${id===selected?'aria-current="page"':''}>${title}</button>`).join('')}</nav>`;
+  const selected=screen.startsWith('analytics')?'feedback':['task','assign-worker'].includes(screen)?'tasks':['worker-profile','nurse-profile'].includes(screen)?'workers':screen.startsWith('feedback')?'feedback':screen;
+  return `<nav class="app-nav admin-nav" aria-label="EVS admin navigation">${[['tasks','Jobs'],['workers','Staff'],['feedback','Analytics'],['settings','Settings']].map(([id,title])=>`<button data-admin-screen="${id}" class="${id===selected?'selected':''}" ${id===selected?'aria-current="page"':''}>${title}</button>`).join('')}</nav>`;
 }
 
 function adminWorkers() {
@@ -284,7 +288,7 @@ function adminTasks() {
   return `<div class="app-content"><div class="task-list">${tasks.map(j=>`<button class="task-card ${j.priority==='urgent'?'urgent':''}" data-admin-task="${j.id}">${taskSummary(j,true,true)}</button>`).join('')||'<p class="supporting-text">No active requests.</p>'}</div></div>${adminNav()}`;
 }
 function adminSettings() {
-  return `<div class="app-content"><section class="settings-section"><label class="setting-row" for="auto-assign"><span>Automatically assign new tasks</span><span class="switch-control"><input id="auto-assign" type="checkbox" role="switch" ${state.settings.automatic_assignment?'checked':''}><span aria-hidden="true"></span></span></label><p class="supporting-text">When enabled, new tasks are assigned to the most available worker automatically.</p></section><section class="settings-section floor-settings"><h2>Default floor instructions</h2><form id="floor-instructions-form"><div id="form-error" class="form-error" role="alert" hidden></div><div class="form-field"><label for="defaults-unit">Which unit?</label><select id="defaults-unit" name="unit">${Object.keys(state.settings.floor_instructions).map(unit=>`<option ${unit===adminUnit?'selected':''}>${unit}</option>`).join('')}</select></div>${textAreaField('floor-instructions','instructions','Instructions for this unit',state.settings.floor_instructions[adminUnit],{max:Domain.FLOOR_MAX,rows:4})}<button type="submit" class="primary full">Save instructions</button></form></section></div>${adminNav()}`;
+  return `<div class="app-content"><section class="settings-section"><label class="setting-row" for="auto-assign"><span>Automatically assign new tasks</span><span class="switch-control"><input id="auto-assign" type="checkbox" role="switch" ${state.settings.automatic_assignment?'checked':''}><span aria-hidden="true"></span></span></label><p class="supporting-text">When enabled, new tasks are assigned to the most available worker automatically.</p></section><section class="settings-section floor-settings"><h2>Default floor instructions</h2><form id="floor-instructions-form"><div id="form-error" class="form-error" role="alert" hidden></div><div class="form-field"><label for="defaults-unit">Which unit?</label><select id="defaults-unit" name="unit">${Object.keys(state.settings.floor_instructions).map(unit=>`<option ${unit===adminUnit?'selected':''}>${unit}</option>`).join('')}</select></div>${textAreaField('floor-instructions','instructions','Instructions for this unit',state.settings.floor_instructions[adminUnit],{max:null,rows:4})}<p id="floor-character-count" class="instruction-count" role="status" aria-live="polite"></p><button id="floor-instructions-save" type="submit" class="primary full">Save instructions</button></form></section></div>${adminNav()}`;
 }
 
 function adminDetail() {
@@ -310,6 +314,7 @@ function renderPhone() {
   else if(screen==='report-picker')view=reportPicker();
   else if(screen==='report-form')view=reportForm();
   else if(role==='evs')view=screen==='task'?evsDetail():evsView();
+  else if(role==='admin'&&screen.startsWith('analytics'))view=analyticsView();
   else if(role==='admin')view=screen==='workers'?adminWorkers():screen==='worker-profile'?adminWorkerProfile():screen==='nurse-profile'?adminNurseProfile():screen==='settings'?adminSettings():screen==='task'?adminDetail():screen==='feedback'?feedbackView():screen==='feedback-report'?feedbackDetail():screen==='assign-worker'?assignmentView():screen==='feedback-summary'?feedbackSummaryView():screen==='feedback-group'?feedbackGroupView():adminTasks();
   else view=['form','edit'].includes(screen)?requestForm():screen==='detail'?nurseDetail():screen==='requests'?nurseRequests():nurseRooms();
   $('#phone-app').innerHTML=appHeader()+view;
@@ -318,6 +323,7 @@ function renderPhone() {
   if($('#ppe-confirmed')&&oldJob===$('[data-action="start"]')?.dataset.job)$('#ppe-confirmed').checked=confirmed;
   updateStartButton();
   updateAvailabilityFields();
+  updateFloorInstructionControls();
 }
 function render() {if(!state)return;refreshClock();renderPhone();}
 function enterDemo(mode) {
@@ -327,6 +333,10 @@ function enterDemo(mode) {
 
 function navigate(next) {
   if(role==='admin'&&['summary','activity'].includes(next))next='tasks';
+  if(role==='admin'&&next==='floor-draft')next='feedback';
+  if(role==='admin'&&['analytics-accuracy','analytics-problems','analytics-group','analytics-feedback'].includes(next))next='analytics';
+  if(role==='admin'&&next==='analytics')analyticsSection='statistics';
+  if(role==='admin'&&next==='feedback')analyticsSection=feedbackType;
   if(role==='nurse'&&['form','edit'].includes(next)){const existing=next==='edit'?state.jobs.find(j=>j.id===editingJob):null;requestFloor=state.rooms.find(r=>r.id===(existing?.room_id||selectedRoom))?.floor||'all';}
   screen = next;
   if(next!=='detail')requestConfirmation=null;
@@ -350,7 +360,7 @@ function showModal(html) {
 }
 function closeModal(){ $('#modal-root').innerHTML='';pendingStart=null;estimateJobId=null;modalReturnFocus?.focus(); }
 function textAreaField(id,name,title,value='',{max=600,rows=3,required=false}={}) {
-  return `<div class="form-field"><div class="field-label-row"><label for="${id}">${title}${required?'':' <span class="optional-label">(optional)</span>'}</label><button type="button" class="dictation-button" data-dictate="${id}" title="Use keyboard dictation">${icon('mic',16)} Dictate</button></div><textarea id="${id}" name="${name}" rows="${rows}" maxlength="${max}" ${required?'required':''} placeholder="Type or use your keyboard’s microphone.">${esc(value)}</textarea></div>`;
+  return `<div class="form-field"><div class="field-label-row"><label for="${id}">${title}${required?'':' <span class="optional-label">(optional)</span>'}</label><button type="button" class="dictation-button" data-dictate="${id}" title="Use keyboard dictation">${icon('mic',16)} Dictate</button></div><textarea id="${id}" name="${name}" rows="${rows}" ${max==null?'':`maxlength="${max}"`} ${required?'required':''} placeholder="Type or use your keyboard’s microphone.">${esc(value)}</textarea></div>`;
 }
 const unitOptions=(selected,allLabel='All units')=>`<option value="all">${allLabel}</option>${Object.keys(state.settings.floor_instructions).map(u=>`<option value="${u}" ${selected===u?'selected':''}>${u}</option>`).join('')}`;
 const currentFeedbackItem=()=>Domain.feedbackItems(state,feedbackType).find(r=>r.id===selectedReport);
@@ -401,11 +411,11 @@ function feedbackRows() {
 }
 function feedbackView() {
   const count=displayedFeedback().length,delays=feedbackType==='delays',sampleLoaded=delays?state.settings.sample_delays_loaded:state.settings.sample_feedback_loaded;
-  return `<div class="app-content"><div class="feedback-type-tabs" role="group" aria-label="Feedback type">${[['reports','Reports'],['delays','Delays']].map(([type,title])=>`<button data-feedback-type="${type}" aria-pressed="${feedbackType===type}" class="${feedbackType===type?'selected':''}">${title}</button>`).join('')}</div><div class="segmented small-segments">${['open','reviewed','resolved','all'].map(id=>`<button data-feedback-filter="${id}" class="${feedbackFilter===id?'selected':''}">${id[0].toUpperCase()+id.slice(1)}</button>`).join('')}</div><div class="filter-pair"><label><span class="visually-hidden">Feedback unit</span><select id="feedback-unit">${unitOptions(feedbackUnit)}</select></label><label><span class="visually-hidden">Feedback timeframe</span><select id="feedback-timeframe">${timeframeOptions(feedbackTimeframe)}</select></label></div><button class="primary full summarize-entry" data-action="summarize-feedback" ${count?'':'disabled'}>Summarize displayed ${feedbackType}</button><p class="scope-caption">${count} ${delays?`estimate change${count===1?'':'s'}`:`report${count===1?'':'s'}`} shown · ${Domain.TIMEFRAMES[feedbackTimeframe]}</p><div id="feedback-list" class="task-list">${feedbackRows()}</div></div>${!sampleLoaded?`<div class="app-bottom"><button class="secondary full" data-action="${delays?'sample-delays':'sample-feedback'}">Load sample ${delays?'delays':'feedback'}</button></div>`:''}${adminNav()}`;
+  return `<div class="app-content">${analyticsTabs(feedbackType)}<div class="segmented small-segments">${['open','reviewed','resolved','all'].map(id=>`<button data-feedback-filter="${id}" class="${feedbackFilter===id?'selected':''}">${id[0].toUpperCase()+id.slice(1)}</button>`).join('')}</div><div class="filter-pair"><label><span class="visually-hidden">Floor</span><select id="feedback-unit">${unitOptions(feedbackUnit)}</select></label><label><span class="visually-hidden">Period</span><select id="feedback-timeframe">${timeframeOptions(feedbackTimeframe)}</select></label></div><button class="primary full summarize-entry" data-action="summarize-feedback" ${count?'':'disabled'}>Summarize displayed ${feedbackType}</button><p class="scope-caption">${count} ${delays?`estimate change${count===1?'':'s'}`:`report${count===1?'':'s'}`} shown · ${Domain.TIMEFRAMES[feedbackTimeframe]}</p><div id="feedback-list" class="task-list">${feedbackRows()}</div></div>${!sampleLoaded?`<div class="app-bottom"><button class="secondary full" data-action="${delays?'sample-delays':'sample-feedback'}">Load sample ${delays?'delays':'reports'}</button></div>`:''}${adminNav()}`;
 }
 function feedbackDetail() {
   const r=currentFeedbackItem(),delays=feedbackType==='delays';if(!r)return `<div class="app-content">Feedback not found.</div>${adminNav()}`;
-  return `<div class="app-content"><p class="meta-line"><strong>${esc(reportTarget(r))}</strong>${reportStatus(r)}</p>${r.sample?`<p class="example-note">Example ${delays?'estimate change':'report'} for demonstration</p>`:''}<dl class="detail-grid"><dt>${delays?'Changed':'Reported'}</dt><dd>${dateTime(r.at)}</dd><dt>${delays?'Changed by':'Reported by'}</dt><dd>${esc(r.reporter_name)} (${r.reporter_role==='nurse'?'Nurse':'EVS'})</dd>${delays?`<dt>Estimate</dt><dd>${r.kind==='remaining'?'During cleaning':'Before starting'}</dd><dt>Previous ${r.kind==='remaining'?'finish':'duration'}</dt><dd>${esc(estimateValue(r,'before'))}</dd><dt>Updated ${r.kind==='remaining'?'finish':'duration'}</dt><dd>${esc(estimateValue(r,'after'))}</dd>${r.kind==='remaining'?`<dt>Minutes remaining</dt><dd>${r.minutes}${r.at_least?'+':''} min</dd>`:''}`:''}${!delays?`<dt>Topic</dt><dd>${state.categories[r.category]}</dd>`:''}<dt>Reference</dt><dd>${r.id}${r.job_id?' · '+r.job_id:''}</dd></dl><section class="info-block instructions-note"><h2>${delays?'Reason for change':'What is the problem?'}</h2><p>${esc(r.description)}</p></section><div class="form-field"><label for="report-status">Review status</label><select id="report-status">${['open','reviewed','resolved'].map(id=>`<option value="${id}" ${r.status===id?'selected':''}>${id[0].toUpperCase()+id.slice(1)}</option>`).join('')}</select></div>${r.job_id?`<button class="secondary full" data-admin-task="${r.job_id}">View work order</button>`:''}</div>${adminNav()}`;
+  return `<div class="app-content"><p class="meta-line"><strong>${esc(reportTarget(r))}</strong>${reportStatus(r)}</p>${r.sample?`<p class="example-note">Example ${delays?'estimate change':'report'} for demonstration</p>`:''}<dl class="detail-grid"><dt>${delays?'Changed':'Reported'}</dt><dd>${dateTime(r.at)}</dd><dt>${delays?'Changed by':'Reported by'}</dt><dd>${esc(r.reporter_name)} (${r.reporter_role==='nurse'?'Nurse':'EVS'})</dd>${delays?`<dt>Estimate</dt><dd>${r.kind==='remaining'?'During cleaning':'Before starting'}</dd><dt>Previous ${r.kind==='remaining'?'finish':'duration'}</dt><dd>${esc(estimateValue(r,'before'))}</dd><dt>Updated ${r.kind==='remaining'?'finish':'duration'}</dt><dd>${esc(estimateValue(r,'after'))}</dd>${r.kind==='remaining'?`<dt>Minutes remaining</dt><dd>${r.minutes}${r.at_least?'+':''} min</dd>`:''}`:''}${!delays?`<dt>Topic</dt><dd>${state.categories[r.category]}</dd>`:''}<dt>Reference</dt><dd>${r.id}${r.job_id?' · '+r.job_id:''}</dd></dl><section class="info-block instructions-note"><h2>${delays?'Reason for change':'What is the problem?'}</h2><p>${esc(r.description)}</p></section><div class="form-field"><label for="report-status">Review status</label><select id="report-status">${['open','reviewed','resolved'].map(id=>`<option value="${id}" ${r.status===id?'selected':''}>${id[0].toUpperCase()+id.slice(1)}</option>`).join('')}</select></div>${r.job_id?(state.analytics_history.jobs.some(j=>j.id===r.job_id)?`<button class="secondary full" data-analytics-job="${r.job_id}">View job timeline</button>`:`<button class="secondary full" data-admin-task="${r.job_id}">View work order</button>`):''}</div>${adminNav()}`;
 }
 function assignmentNotice() {
   const notes=Domain.unreadAssignments(state,selectedWorker);if(!notes.length)return '';
@@ -426,6 +436,7 @@ function assignmentView() {
   }).join('')||'<p class="filter-empty">Every employee is currently cleaning. Choose All workers to assign a queued task.</p>'}</div></div>${adminNav()}`;
 }
 const currentFeedbackSummary=()=>state.feedback_summaries.find(s=>s.id===selectedFeedbackSummary);
+function sourceJobCount(items){const count=new Set(items.map(r=>r.job_id).filter(Boolean)).size;return count?` · ${count} ${count===1?'job':'jobs'}`:'';}
 function summaryReviewCounts(items) {
   return ['open','reviewed','resolved'].map(status=>{const count=items.filter(r=>r.status===status).length;return count?`${count} ${status}`:'';}).filter(Boolean).join(' · ');
 }
@@ -433,7 +444,7 @@ function feedbackSummaryView() {
   const summary=currentFeedbackSummary();if(!summary)return `<div class="app-content">Summarize feedback first.</div>${adminNav()}`;
   const count=summary.item_ids.length,delays=summary.type==='delays';
   return `<div class="app-content"><p class="meta-line"><strong>${count} displayed ${delays?`estimate change${count===1?'':'s'}`:`report${count===1?'':'s'}`}</strong></p><p class="scope-caption">${Domain.TIMEFRAMES[summary.filters.timeframe]} · ${summary.filters.unit==='all'?'All units':summary.filters.unit} · ${summary.filters.status==='all'?'All statuses':summary.filters.status[0].toUpperCase()+summary.filters.status.slice(1)}</p><p class="supporting-text simulation-note">(Simulated; no AI model currently connected)</p><section class="report-summary-text summary-group-list" aria-label="Summary of displayed ${summary.type}">${summary.paragraphs.map((text,index)=>{
-    const items=Domain.summaryGroupItems(state,summary.id,index);return `<button class="summary-group-card" data-summary-group="${index}"><span class="summary-group-text">${esc(text)}</span><span class="summary-group-meta">${summaryReviewCounts(items)}</span><span class="summary-group-action">View ${items.length} ${delays?'delay':`report`}${items.length===1?'':'s'}</span></button>`;
+    const items=Domain.summaryGroupItems(state,summary.id,index);return `<button class="summary-group-card" data-summary-group="${index}"><span class="summary-group-text">${esc(text)}</span><span class="summary-group-meta">${summaryReviewCounts(items)}</span><span class="summary-group-action">View ${items.length} ${delays?'delay':`report`}${items.length===1?'':'s'}${sourceJobCount(items)}</span></button>`;
   }).join('')}</section></div>${adminNav()}`;
 }
 function feedbackGroupView() {
@@ -464,6 +475,7 @@ function handoffForm(resolution) {
 document.addEventListener('click',async(e)=>{
   const el=e.target.closest('button');if(!el||busy||el.disabled)return;
   if(el.dataset.dictate){$('#'+el.dataset.dictate)?.focus();toast('Use the microphone on your device’s keyboard to dictate, or type here.');return;}
+  if(role==='admin'&&await handleAnalyticsClick(el))return;
   if(el.dataset.demo){closeModal();enterDemo(el.dataset.demo);return;}
   if(el.dataset.demoWorker&&role==='menu'&&screen==='worker-picker'){
     if(await mutate('select-worker',{worker_id:el.dataset.demoWorker},'')){selectedWorker=state.settings.user_worker_id;selectedTask=null;taskScope='mine';role='evs';navigate('tasks');notifyWorker();}return;
@@ -478,11 +490,11 @@ document.addEventListener('click',async(e)=>{
   if(el.dataset.filter){statusFilter=el.dataset.filter;renderRoomList();return;}
   if(el.dataset.requestTab){requestsTab=el.dataset.requestTab;if(requestsTab==='completed')await mutate('seen-completions',{},'');render();return;}
   if(el.dataset.screen){if(role==='nurse'&&el.dataset.screen==='requests'&&requestsTab==='completed')await mutate('seen-completions',{},'');navigate(el.dataset.screen);return;}
-  if(el.dataset.adminScreen){navigate(el.dataset.adminScreen);return;}
+  if(el.dataset.adminScreen){const next=el.dataset.adminScreen;if(next==='feedback'&&analyticsSection==='statistics')navigate('analytics');else navigate(next);return;}
   if(el.dataset.staffType&&role==='admin'&&screen==='workers'&&['evs','nurses'].includes(el.dataset.staffType)){staffType=el.dataset.staffType;navigate('workers');return;}
   if(el.dataset.workerProfile&&role==='admin'){staffType='evs';selectedAdminWorker=el.dataset.workerProfile;navigate('worker-profile');return;}
   if(el.dataset.nurseProfile&&role==='admin'){staffType='nurses';selectedAdminNurse=el.dataset.nurseProfile;navigate('nurse-profile');return;}
-  if(el.dataset.feedbackType){feedbackType=el.dataset.feedbackType;renderPhone();return;}
+  if(el.dataset.feedbackType){if(el.dataset.feedbackType==='statistics')navigate('analytics');else{feedbackType=el.dataset.feedbackType;navigate('feedback');}return;}
   if(el.dataset.feedbackFilter){feedbackFilter=el.dataset.feedbackFilter;renderPhone();return;}
   if(el.hasAttribute('data-back-tasks')){selectedTask=null;navigate('tasks');return;}
   if(el.dataset.room){selectedRoom=el.dataset.room;editingJob=null;navigate(jobForRoom(selectedRoom)?'detail':'form');return;}
@@ -530,13 +542,14 @@ document.addEventListener('click',async(e)=>{
 });
 document.addEventListener('change',async(e)=>{
   const el=e.target;
+  if(role==='admin'&&await handleAnalyticsChange(el))return;
   if(el.id==='bold-colours'){colourScheme=el.checked?'bold':'original';applyColourScheme();return;}
   if(el.id==='request-floor'&&screen==='form'){requestFloor=el.value;updateRequestRooms();}
   if(el.id==='request-room')selectedRoom=el.value||null;
   if(el.id==='unit-filter'){nurseScope=el.value;renderRoomList();}
   if(el.id==='ppe-confirmed')updateStartButton();
   if(el.id==='availability-option'){updateAvailabilityFields();if(el.value==='custom')ensureAvailabilityVisible();}
-  if(el.id==='defaults-unit'){adminUnit=el.value;$('#floor-instructions').value=state.settings.floor_instructions[adminUnit];if($('#form-error'))$('#form-error').hidden=true;}
+  if(el.id==='defaults-unit'){adminUnit=el.value;$('#floor-instructions').value=state.settings.floor_instructions[adminUnit];if($('#form-error'))$('#form-error').hidden=true;updateFloorInstructionControls();}
   if(el.id==='auto-assign')await mutate('automatic',{enabled:el.checked},'Assignment setting updated');
   if(el.id==='report-unit')reportDraft.unit=el.value;
   if(el.id==='feedback-unit'){feedbackUnit=el.value;renderPhone();}
@@ -559,6 +572,7 @@ document.addEventListener('change',async(e)=>{
 });
 document.addEventListener('input',e=>{
   const el=e.target;
+  if(el.id==='floor-instructions'){updateFloorInstructionControls();return;}
   if(el.id==='room-search'){roomSearch=el.value;renderRoomList();}
   if(el.id==='report-room-search'){reportSearch=el.value;$('#report-options').innerHTML=reportPickerOptions();}
   if(el.id==='report-description')reportDraft.description=el.value;
@@ -622,7 +636,7 @@ function refreshClock() {
   if(!simulation)return;
   const previousDay=localInputTime(now()).slice(0,10);
   state=Domain.snapshot(simulation);
-  if(previousDay!==localInputTime(now()).slice(0,10)&&role==='admin'&&screen==='feedback')renderPhone();
+  if(previousDay!==localInputTime(now()).slice(0,10)&&role==='admin'&&['feedback','analytics'].includes(screen))renderPhone();
   $('#phone-time').textContent=time(now());
   for(const el of document.querySelectorAll('[data-estimate]')) {
     const job=state.jobs.find(j=>j.id===el.dataset.estimate);
@@ -632,3 +646,49 @@ function refreshClock() {
 }
 setInterval(refreshClock,1000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshClock();});
+
+// Statistics combines completed demo work and optional historical examples.
+function analyticsData(){return Analytics.session(state);}
+function analyticsQuery(){return Analytics.overview(analyticsData(),{unit:analyticsUnit,timeframe:analyticsTimeframe},now());}
+const metricDefinitions={count:{title:'Jobs cleaned'},wait:{title:'Time until started'},clean:{title:'Median Job Length'},basic:{title:'Basic Job Length'},extra:{title:'Extra Job Length'},turnaround:{title:'Cleaning turnaround'}};
+const minutes=n=>Number.isFinite(n)?`${Number(n.toFixed(1))} min`:'—';
+const analyticsStamp=n=>`${pad(new Date(n).getMonth()+1)}/${pad(new Date(n).getDate())}/${String(new Date(n).getFullYear()).slice(-2)}, ${time(n)}`;
+function analyticsCard(key,title,value,caption){return `<button class="analytics-card" data-analytics-metric="${key}"><span>${title}</span><strong>${value}</strong>${caption?`<small>${caption}</small>`:''}</button>`;}
+function analyticsTabs(selected){
+  return `<div class="feedback-type-tabs analytics-tabs" role="group" aria-label="Analytics category">${[['reports','Reports'],['delays','Delays'],['statistics','Statistics']].map(([type,title])=>`<button data-feedback-type="${type}" aria-pressed="${selected===type}" class="${selected===type?'selected':''}">${title}</button>`).join('')}</div>`;
+}
+function analyticsOverview(){
+  const q=analyticsQuery();
+  return `<div class="app-content">${analyticsTabs('statistics')}<div class="filter-pair"><label><span class="visually-hidden">Statistics floor</span><select id="analytics-unit">${unitOptions(analyticsUnit,'All Floors')}</select></label><label><span class="visually-hidden">Statistics period</span><select id="analytics-period">${timeframeOptions(analyticsTimeframe)}</select></label></div><div class="analytics-cards">${analyticsCard('count','Jobs cleaned',q.count,'')}${analyticsCard('wait','Time until started',minutes(q.wait.median),'Median')}${analyticsCard('clean','Median Job Length',`<span class="cleaning-split">Basic ${minutes(q.basic.median)}<br>Extra ${minutes(q.extra.median)}</span>`,'')}${analyticsCard('turnaround','Turnaround',minutes(q.turnaround.median),'Median')}</div>${!q.count?'<p class="supporting-text analytics-empty">No completed jobs.</p>':''}${analyticsUnit==='all'?`<section class="analytics-section"><h2>Time until started by floor</h2>${Object.keys(state.settings.floor_instructions).map(unit=>{const rows=q.rows.filter(r=>r.unit===unit),m=Analytics.measure(rows,'wait');return `<button class="analytics-floor" data-analytics-unit="${unit}"><span>${unit}<small>${rows.length} jobs</small></span><strong>${minutes(m.median)}</strong></button>`;}).join('')}</section>`:''}</div>${!state.settings.sample_statistics_loaded?'<div class="app-bottom"><button class="secondary full" data-action="load-statistics">Load sample statistics</button></div>':''}${adminNav()}`;
+}
+function analyticsJobList(rows,metric='count'){
+  const sorted=rows.filter(r=>metric==='count'||Number.isFinite(Analytics.value(r,metric))).sort((a,b)=>metric==='count'?b.job.completed_at-a.job.completed_at:Analytics.value(b,metric)-Analytics.value(a,metric));
+  return `<div class="task-list">${sorted.map(r=>`<button class="analytics-job-row" data-analytics-job="${r.job.id}"><span><strong>Room ${r.job.room_id}</strong><small>${esc(r.unit)} · ${state.classes[r.job.cleaning_class].label}</small><small>${analyticsStamp(r.job.completed_at)}</small></span>${metric!=='count'?`<strong>${minutes(Analytics.value(r,metric))}</strong>`:badge('complete')}</button>`).join('')||'<p class="filter-empty">No completed jobs match this selection.</p>'}</div>`;
+}
+function analyticsMetricView(){
+  const q=analyticsQuery(),m=Analytics.measure(q.rows,analyticsMetric),timing=analyticsMetric!=='count';
+  return `<div class="app-content">${['clean','basic','extra'].includes(analyticsMetric)?`<div class="segmented analytics-type-filter">${[['clean','All'],['basic','Basic'],['extra','Extra']].map(([key,title])=>`<button data-analytics-metric="${key}" class="${key===analyticsMetric?'selected':''}">${title}</button>`).join('')}</div>`:''}${timing?`<section class="analytics-summary" aria-label="Summary statistics"><dl class="analytics-stat-grid"><div><dt>Median</dt><dd>${minutes(m.median)}</dd></div><div><dt>Mean</dt><dd>${minutes(m.mean)}</dd></div><div><dt>Standard deviation</dt><dd>${minutes(m.sd)}</dd></div><div><dt>90th percentile</dt><dd>${minutes(m.p90)}</dd></div></dl><p class="analytics-sample-size">${m.n} ${m.n===1?'job':'jobs'}</p><details class="stat-explanation"><summary>What do these numbers mean?</summary><p>Median is the middle value. Mean is the average. Standard deviation describes how much variation there is in the data. The 90th percentile is the time at or below which 90% of these jobs fall.</p></details></section>`:`<section class="analytics-summary" aria-label="Completed job count"><p class="analytics-total"><strong>${q.count}</strong><span>${q.count===1?'job':'jobs'} cleaned</span></p></section>`}<h2 class="analytics-list-title">${timing?'Longest times first':'Completed jobs'}</h2>${analyticsJobList(q.rows,analyticsMetric)}</div>${adminNav()}`;
+}
+function analyticsJobView(){
+  const r=analyticsSelectedRow;if(!r)return `<div class="app-content">Select a job first.</div>${adminNav()}`;const j=r.job;
+  return `<div class="app-content"><section class="task-heading">${taskSummary({...j,status:'complete'})}</section><dl class="detail-grid"><dt>Time until started</dt><dd>${minutes(r.wait)}</dd><dt>Recorded job length</dt><dd>${minutes(r.clean)}</dd><dt>Turnaround</dt><dd>${minutes(r.turnaround)}</dd><dt>Completed</dt><dd>${analyticsStamp(j.completed_at)}</dd></dl><h2 class="analytics-list-title">Job timeline</h2><ol class="job-timeline">${Analytics.timeline(analyticsData(),r).map(e=>`<li><time>${analyticsStamp(e.at)}</time><strong>${e.label}</strong>${e.detail?`<p>${esc(e.detail)}</p>`:''}</li>`).join('')}</ol></div>${adminNav()}`;
+}
+function analyticsView(){return screen==='analytics-metric'?analyticsMetricView():screen==='analytics-job'?analyticsJobView():analyticsOverview();}
+async function handleAnalyticsClick(el){
+  const action=el.dataset.action;
+  if(action==='load-statistics'){if(await mutate('sample-statistics',{history:Analytics.sample(state)},'Sample statistics loaded'))navigate('analytics');return true;}
+  if(el.dataset.analyticsUnit){analyticsUnit=el.dataset.analyticsUnit;navigate('analytics');return true;}
+  if(el.dataset.analyticsMetric&&Object.hasOwn(metricDefinitions,el.dataset.analyticsMetric)){analyticsMetric=el.dataset.analyticsMetric;navigate('analytics-metric');return true;}
+  if(el.dataset.analyticsJob){const job=analyticsData().jobs.find(j=>j.id===el.dataset.analyticsJob);if(job?.status==='complete'){analyticsSelectedRow=Analytics.describeJob(analyticsData(),job);analyticsJobReturn=screen;navigate('analytics-job');}return true;}
+  return false;
+}
+async function handleAnalyticsChange(el){
+  if(el.id==='analytics-unit'){analyticsUnit=el.value;renderPhone();$('#analytics-unit')?.focus();return true;}
+  if(el.id==='analytics-period'){analyticsTimeframe=el.value;renderPhone();$('#analytics-period')?.focus();return true;}
+  return false;
+}
+function updateFloorInstructionControls(){
+  const field=$('#floor-instructions');if(!field)return;
+  const count=$('#floor-character-count');if(count){count.textContent=`${field.value.length} / ${Domain.FLOOR_MAX} characters`;count.className=`instruction-count${field.value.length>Domain.FLOOR_MAX?' over-limit':''}`;}
+  const save=$('#floor-instructions-save');if(save)save.disabled=field.value.length>Domain.FLOOR_MAX;
+}

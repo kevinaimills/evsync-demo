@@ -1,4 +1,4 @@
-# EVSync v0.24
+# EVSync v0.29
 
 A static classroom prototype with Nurse, EVS Worker, and EVS Admin demos. It runs in a browser, including on a phone. No application server, database, account, package installation, or build step is needed.
 
@@ -34,9 +34,11 @@ The 62 rooms are Cardiology **4100–4120**, Oncology **4121–4140**, and Pedia
 2. Open **EVS Worker Demo**. On **Which EVS worker are you?**, choose **EVS worker 3 (Pediatrics)**. Their assignment message and task appear. Open the task to acknowledge the message.
 3. Optionally **Change estimate** using the scrollable ten-minute choices and enter the required reason. Confirm PPE/instructions and choose **Start cleaning now**. During cleaning, **Update estimate** asks how many minutes remain and again requires an explanation.
 4. Mark it done. Open **Nurse Demo**, choose **Nurse 1 (Pediatrics)**, and view the dated completion. Its gentle red **Report an issue** button opens a report for that exact job, showing the cleaning time and worker. Enter **What is the problem?** and send.
-5. Open **Admin → Feedback**. Choose **Reports** for manually reported issues or **Delays** for estimate changes and their explanations. Both have the same review, filter and summary flow. **Load sample feedback** and **Load sample delays** add separately labelled examples.
+5. Open **Admin → Analytics**. Choose **Reports** for manually reported issues or **Delays** for estimate changes and their explanations. Both share the same review, filter and summary flow; Statistics is the third category. **Load sample feedback** and **Load sample delays** add separately labelled examples.
 6. Select a summary group to see its source reports or delays. Open a source for full details, change its review status beside the source card, or use **Mark all reviewed / Resolve all** for the group. Back returns through the group to the summary.
-7. Open **Admin → Settings → Default floor instructions** to edit unit instructions manually. Admin navigation is **Jobs / Staff / Feedback / Settings**.
+7. Review or resolve reports and delays through their source groups. Standing floor instructions are edited manually in **Admin → Settings**.
+8. Open **Admin → Analytics → Statistics** and choose **Load sample statistics**. Explore timing cards, mean/SD details and job timelines. Its linked reports and explanations are available under Reports and Delays.
+9. **Admin → Settings → Default floor instructions** retains manual editing with a 300-character cap. Admin navigation remains **Jobs / Staff / Analytics / Settings**.
 
 ## Nurse requests and reports
 
@@ -97,9 +99,9 @@ Estimate choices are **10 / 20 / 30 / 40 / 50 / 60+ minutes** in a scrollable se
 
 If a worker tries to start another room while cleaning, they must confirm whether the previous task was finished, is still being cleaned, or could not be finished. Completion can be backdated between its start and now; the actual finish and entry time are retained. Unfinished work requires an explanation, creates a report, and returns to the queue. These changes commit together only if the next task can start.
 
-## Feedback: Reports and Delays
+## Analytics: Reports and Delays
 
-**Admin → Feedback** starts with **Reports / Delays** at the top. Reports contains ad-hoc Nurse and EVS issues. Delays contains every worker estimate revision and its required reason. Revisions that shorten estimates or use 60+ minutes are retained and clearly labelled; they are not falsely described as exact delays.
+**Admin → Analytics** contains **Reports / Delays / Statistics** at the top. Reports contains ad-hoc Nurse and EVS issues. Delays contains every worker estimate revision and its required reason. Revisions that shorten estimates or use 60+ minutes are retained and clearly labelled; they are not falsely described as exact delays.
 
 Both types use **Open / Reviewed / Resolved / All**, unit, and **Today / This week / This month / This year / All time** filters. Filters carry across the two tabs so the same period and unit can be compared. General reports are included in each unit filter. The default timeframe is **This month**. Calendar boundaries use local device time, with weeks starting Monday.
 
@@ -107,15 +109,43 @@ Open an item to inspect its author, timestamp, reason or description, reference 
 
 **Summarize displayed reports** and **Summarize displayed delays** use exactly the active type/status/unit/timeframe filters. The summary starts with **(Simulated; no AI model currently connected)** and describes only those sources. Report summaries group the selected issues. Delay summaries explain the causes in plain language, grouped by unit and similar explanations. Known sample explanations use readable narrative sentences. Custom free-form explanations remain quoted in the worker's own words. Summary text does not expose inferred categories such as “other reasons” or repeat numeric counts of estimate changes. Individual records retain the exact before/after values and direction of the change. Each summary group is a large clickable card with its current review counts and a **View reports / View delays** entry point.
 
-Opening a group shows exactly the reports or delays used to generate that group, with the original summary text above them. Each source card opens its full details, and a separate **Review status** dropdown lets Admin mark that individual source Open, Reviewed, or Resolved without leaving the source list. Back from details returns to the group, then Back returns to the summary. Feedback remains selected in Admin navigation throughout.
+Opening a group shows exactly the reports or delays used to generate that group, with the original summary text above them. Each source card opens its full details, and a separate **Review status** dropdown lets Admin mark that individual source Open, Reviewed, or Resolved without leaving the source list. Back from details returns to the group, then Back returns to the summary. Analytics remains selected in Admin navigation throughout.
 
 **Mark all reviewed** marks the group's open sources Reviewed and leaves resolved sources resolved. **Resolve all** resolves every source in the group that is not already resolved. Buttons disable when there is nothing left to change. These operations are logged and affect only that group and feedback type. They do not alter cleaning jobs, explanations, estimates, or floor instructions.
 
-Summary text and source membership stay fixed at generation time. Sources remain accessible in the summary after review, even when they no longer match the original Open filter, and new matching reports are not silently added. Review badges and counts update immediately. Returning to Feedback reapplies its selected filters to the current statuses.
+Summary text and source membership stay fixed at generation time. Sources remain accessible in the summary after review, even when they no longer match the original Open filter, and new matching reports are not silently added. Review badges and counts update immediately. Returning to Reports or Delays reapplies the selected filters to the current statuses.
 
-Summarizing never changes instructions, jobs or review status. Instructions remain manually editable under **Settings → Default floor instructions** and prominent on EVS tasks. Historical completed work retains the instructions and PPE confirmed at cleaning start.
+Summarizing itself never changes instructions, jobs or review status. Instructions remain manually editable under **Settings → Default floor instructions** and prominent on EVS tasks. Historical completed work retains the instructions and PPE confirmed at cleaning start.
 
 **Load sample feedback** and **Load sample delays** independently load labelled examples once per session. Sample delays now include ten examples across all three clinical floors: repeated supply and room-access problems, extra cleaning and reusable-equipment work, changes before starting and during cleaning, and a 60+ minute estimate. An older example from 45 days ago demonstrates timeframe filtering. They do not create jobs, alter live estimates, or invent cleaning completions. Delay feedback is kept separately from quality reports so it does not inflate report-rate metrics. All feedback, including estimate-change reasons, remains session-only and resets on refresh.
+
+## Standing floor instructions
+
+Standing floor instructions remain manually editable in **Admin → Settings → Default floor instructions**. The 300-character limit, live character count and keyboard dictation remain. Overlong pasted text is preserved for editing, with Save disabled until it fits. The instruction-suggestion feature and its Append/Revise screens have been removed. Reports, delays and their summaries do not update instructions.
+
+## Analytics: Statistics
+
+The **Analytics** bottom tab contains **Reports / Delays / Statistics**. Statistics has the timing metrics previously reached from Jobs. Switching between the three categories preserves their filters; returning through the bottom navigation remembers the last category. Nurse and EVS workflows are unchanged.
+
+Statistics offers floor and **Today / This week / This month / This year / All time** filters. The four compact cards show jobs cleaned, median **Time until started**, **Median Job Length** split into Basic and Extra, and median turnaround. Times use actual completion cohorts, local calendar boundaries and Monday week starts. Empty values show a dash.
+
+| Measure | Definition |
+| --- | --- |
+| Time until started | First cleaning start minus the later of request creation and availability in effect at first start |
+| Job length | Sum of recorded cleaning intervals, including interrupted attempts |
+| Turnaround | Actual completion minus the initial availability anchor, including queue gaps |
+
+Tap a card for its contributing jobs and **median / mean / standard deviation / 90th percentile**. Standard deviation describes how much variation there is in the data and is calculated across the observed jobs. Basic and Extra can be viewed separately. Timing rows sort longest first. A job opens a read-only event timeline, and Back restores the same filters. Repeated source/period/floor paragraphs are omitted from detail screens. There is no separate estimate-accuracy or recurring-problems screen.
+
+**Load sample statistics** adds 72 coherent historical jobs, along with their linked reports and estimate-change explanations. The history joins completed work from the current demo; newly completed jobs continue to appear automatically. There is no data-source switch. The sample history stays separate from active jobs, room states, staff assignments and notifications, so it does not fill the Nurse or EVS queues.
+
+The historical examples' reports and delays appear in the corresponding Analytics categories. Use **Summarize displayed reports/delays** to investigate recurring patterns, open a group for its sources, review or resolve those sources, and review the supporting evidence. Summary groups show the number of linked jobs when available. Historical sources can open their job timelines. Live sources retain their normal work-order details. General reports remain available without a job link.
+
+The historical dataset contains both cleaning levels and all three floors, with recent and older dates, scheduled availability, interruptions and required estimate-change explanations. All displayed values are calculated from its records. Repeated loading is prevented; refreshing resets the full demo. Timing detail screens group the four summary statistics into a neutral panel with larger values and four lightly tinted cells. The job count and optional explanations stay within that panel. The cells use closely related, near-white sage, blue-grey, lavender-grey and warm-grey tints. The overview cards use the same understated palette. The panel border and spacing separate the summary from the white job-list buttons below, in both colour schemes. Empty cohorts show dashes; genuine zero-minute values remain visible.
+
+The **Jobs cleaned** detail uses the same panel treatment for its total count. Floor filtering remains on the Statistics overview. There are no graphs in Statistics.
+
+The Statistics view itself is read-only, and estimate-change explanations remain mandatory before and during cleaning.
 
 ## Dictation
 
@@ -123,7 +153,7 @@ Every writing field has **Dictate**: reports, additional instructions, floor ins
 
 ## Admin navigation and visual cues
 
-Admin navigation is **Jobs / Staff / Feedback / Settings**. The Summary / Performance section and its activity-log and sample-performance controls are omitted from this version. Feedback retains separate Reports and Delays tabs with filtered summaries and source review.
+Admin navigation is **Jobs / Staff / Analytics / Settings**. Reports, Delays and Statistics share the Analytics area; the retired standalone Summary tab is not restored. Reports and Delays retain filtered summaries and source review alongside Statistics.
 
 **Original (v0.14)** uses the restrained base palette with current status and PPE updates: green actions, pale blue notifications, amber requested work and precautions, and soft red urgency accents.
 
@@ -138,7 +168,8 @@ The original stylesheet is retained; the bold overrides are isolated in **bold.c
 Hosting remains static. Follow **GITHUB_PAGES.md**. Upload the folder's contents with `index.html` at repository root. All app paths are relative and `.nojekyll` is included. Updating the hosted files needs no server on your computer.
 
 - `domain.js`: state, nurse and worker identities, floor coverage, assignments, reports, estimate-change feedback, summaries, metrics, validation, and atomic actions.
-- `app.js`: three role interfaces and local interactions.
+- `app.js`: role interfaces, analytics navigation, manual floor-instruction editing, and local interactions.
+- `analytics.js`: read-only statistics, timing distributions, floor-breakdown counts, job timelines, linked problem calculations, and coherent sample history.
 - `index.html` / `style.css`: responsive phone app, v0.14 base colours, dialogs, persistent main menu, and the comparison control.
 - `bold.css`: the optional, scoped bold palette.
 - `server.py`: optional localhost-only static server.
@@ -150,4 +181,4 @@ With Node 18+:
 node --test tests/*.test.cjs
 ```
 
-All **215 checks pass**. Frontend checks use a small DOM adapter and viewport geometry fixtures, not a rendered browser. The bold palette's text/background pairs, including the lighter header and its controls, were checked for contrast. A byte comparison also confirmed the v0.14 base stylesheet is preserved. Visual verification was unavailable because the managed preview service was unavailable.
+All **247 checks pass**. Frontend checks use a small DOM adapter and viewport geometry fixtures, not a rendered browser. The bold palette's text/background pairs, including the lighter header and its controls, were checked for contrast. A byte comparison also confirmed the v0.14 base stylesheet is preserved. Visual verification was unavailable because the managed preview service was unavailable.

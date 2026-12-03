@@ -3,7 +3,7 @@
   if(typeof module==='object'&&module.exports)module.exports=factory();else root.EVSyncDomain=factory();
 })(typeof globalThis!=='undefined'?globalThis:this,function(){
   'use strict';
-  const USER_WORKER_ID='maya',NURSE_ID='nurse-demo',MINUTE=60000,DAY=86400000,FLOOR_MAX=2400;
+  const USER_WORKER_ID='maya',NURSE_ID='nurse-demo',MINUTE=60000,DAY=86400000,FLOOR_MAX=300;
   const CLASSES={basic:{label:'Basic',minutes:20},extra:{label:'Extra',minutes:30}};
   const PPE=['Gloves','Gown','Medical mask','Eye protection','Respirator'];
   const UNITS={Cardiology:0,Oncology:1,Pediatrics:2};
@@ -109,14 +109,14 @@
     const requester=typeof data.requester_id==='string'&&data.requester_id?data.requester_id:s.settings.nurse_id;
     const j={id:`J${String(++s.settings.job_seq).padStart(3,'0')}`,room_id:room.id,...fields,...availability,status:'queued',worker_id:null,requester_id:requester,
       requested_at:s.settings.now,assigned_at:null,assignment_source:null,started_at:null,first_started_at:null,completed_at:null,completion_recorded_at:null,completion_seen_at:null,
-      estimated_finish:null,estimated_start:null,expected_minutes:null,expected_at_least:false,forecast_at_least:false,forecast_finish:null,initial_estimated_finish:null,instructions_at_start:null,attempts:[],estimate_history:[]};
+      estimated_finish:null,estimated_start:null,expected_minutes:null,expected_at_least:false,forecast_at_least:false,forecast_finish:null,initial_estimated_finish:null,instructions_at_start:null,first_ready_at:null,attempts:[],estimate_history:[],forecast_history:[]};
     s.jobs.push(j);event(s,'request',`Room ${room.id} · ${CLASSES[j.cleaning_class].label} cleaning requested`,j.id,s.nurses.find(n=>n.id===requester)?.name||'Other nurse',{}, {details:{priority:j.priority,available_from:j.available_from,notes:j.notes,ppe:j.ppe,requester_id:requester}});
     if(s.settings.automatic_assignment)assign(s,j,mostAvailableWorker(s,j).id,'automatic');
   }
   function newState(at=Date.now(),{seedDemo=true}={}){
     const s={settings:{now:at,job_seq:0,event_seq:0,report_seq:0,delay_seq:0,recommendation_seq:0,summary_seq:0,notification_seq:0,durations:{basic:20,extra:30},floor_instructions:clone(DEFAULT_INSTRUCTIONS),
-      sample_feedback_loaded:false,sample_delays_loaded:false,sample_performance_loaded:false,automatic_assignment:false,user_worker_id:USER_WORKER_ID,nurse_id:NURSE_ID},
-      rooms:[],workers:[],nurses:[],jobs:[],events:[],reports:[],delays:[],recommendations:[],feedback_summaries:[],notifications:[],performance_samples:[]};clock(s,at);
+      sample_feedback_loaded:false,sample_delays_loaded:false,sample_performance_loaded:false,sample_statistics_loaded:false,automatic_assignment:false,user_worker_id:USER_WORKER_ID,nurse_id:NURSE_ID},
+      rooms:[],workers:[],nurses:[],jobs:[],events:[],reports:[],delays:[],recommendations:[],feedback_summaries:[],notifications:[],performance_samples:[],analytics_history:{jobs:[],events:[]}};clock(s,at);
     for(const[unit,first,last]of[['Cardiology',4100,4120],['Oncology',4121,4140],['Pediatrics',2150,2170]])for(let n=first;n<=last;n++)s.rooms.push({id:String(n),unit,floor:String(Math.floor(n/1000)),status:'unknown',last_cleaned_at:null});
     for(const[id,name,unit,respirator]of[['maya','EVS worker 1','Cardiology',true],['sam','EVS worker 2','Cardiology',false],['jordan','EVS worker 3','Pediatrics',false],['avery','EVS worker 4','Oncology',true]])s.workers.push({id,name,unit,assigned_floor:unit,ppe:respirator?[...PPE]:PPE.slice(0,-1),completed:0});
     for(const[id,name,floor]of[[NURSE_ID,'Nurse 1','Pediatrics'],['nurse-2','Nurse 2','Cardiology'],['nurse-3','Nurse 3','Oncology']])s.nurses.push({id,name,assigned_floor:floor});
@@ -165,13 +165,13 @@
     event(s,'review',`${r.id} marked ${r.status}`,r.job_id,'EVS Admin',{status:{before,after:r.status}},type==='delays'?{delay_id:r.id}:{report_id:r.id});
   }
   const RULES={
-    stethoscope:{label:'Stethoscope handling',text:'Before leaving the room, confirm the reusable stethoscope has been retained for cleaning and reuse.'},
+    stethoscope:{label:'Stethoscope handling',text:'Before leaving, confirm the reusable stethoscope is retained for cleaning and reuse.'},
     equipment:{label:'Reusable equipment',text:'Check the floor instructions before discarding reusable equipment; ask the EVS admin when handling is unclear.'},
-    cleaning:{label:'Missed cleaning details',text:'Before marking a task done, recheck any areas called out in the room instructions.'},
+    cleaning:{label:'Missed cleaning details',text:'Before marking done, recheck areas named in the room instructions.'},
     access:{label:'Room availability',text:'If the room is unavailable at the stated time, report the access issue and revise the estimate with an explanation.'},
-    supplies:{label:'Supply shortages',text:'Check that the supplies needed for the task are available before starting and report shortages promptly.'},
+    supplies:{label:'Supply shortages',text:'Check required supplies before starting; report shortages.'},
     other:{label:'Other issues requiring review',text:''}};
-  function topic(r){const t=r.description.toLowerCase();if(/stethoscope/.test(t))return 'stethoscope';if(r.category!=='other')return r.category;if(/discard|reusable|equipment/.test(t))return 'equipment';if(/under the bed|under bed|missed|dirty/.test(t))return 'cleaning';if(/suppl|shortage/.test(t))return 'supplies';if(/unavailable|occupied|access/.test(t))return 'access';return 'other';}
+  function topic(r){const t=r.description.toLowerCase();if(/stethoscope/.test(t))return 'stethoscope';if(r.category&&r.category!=='other')return r.category;if(/discard|reusable|equipment/.test(t))return 'equipment';if(/under the bed|under bed|missed|dirty/.test(t))return 'cleaning';if(/suppl|shortage/.test(t))return 'supplies';if(/unavailable|occupied|access/.test(t))return 'access';return 'other';}
   function groupedReports(reports){
     const groups=[];for(const r of reports){const key=topic(r);let g=groups.find(g=>g.key===key);if(!g){g={key,label:RULES[key].label,report_ids:[]};groups.push(g);}g.report_ids.push(r.id);}
     return groups.sort((a,b)=>b.report_ids.length-a.report_ids.length||compare(a.key,b.key));
@@ -240,6 +240,35 @@
     const append=updates.join('\n');return {unit,summary_id:summary.id,generated_at:s.settings.now,before,report_ids:reports.map(r=>r.id),groups,append_text:append,replacement_text:[before,append].filter(Boolean).join('\n'),model:'simulated-rules'};
   }
   function median(values){if(!values.length)return null;const v=[...values].sort((a,b)=>a-b),m=Math.floor(v.length/2);return v.length%2?v[m]:(v[m-1]+v[m])/2;}
+  function captureForecasts(s,action){
+    if(!['request','assign','start','estimate','edit','handoff','unassign','release','complete','cancel'].includes(action))return s;
+    for(const job of s.jobs.filter(j=>['assigned','cleaning'].includes(j.status)&&Number.isFinite(j.estimated_finish))){
+      const history=job.forecast_history??=[],last=history.at(-1),atLeast=job.status==='cleaning'?job.forecast_at_least:job.expected_at_least;
+      if(!last||last.finish!==job.estimated_finish||last.at_least!==atLeast||last.stage!==job.status)history.push({issued_at:s.settings.now,finish:job.estimated_finish,at_least:!!atLeast,stage:job.status,source:action});
+    }return s;
+  }
+  function loadStatistics(s,history){
+    if(s.settings.sample_statistics_loaded)throw new DomainError('Sample statistics are already loaded.');
+    if(!history||!Array.isArray(history.jobs)||!history.jobs.length||!Array.isArray(history.events)||!Array.isArray(history.reports)||!Array.isArray(history.delays))throw new DomainError('Supply valid sample history.');
+    const jobs=new Map();
+    for(const job of history.jobs){
+      if(!/^AP\d+$/.test(job.id)||jobs.has(job.id)||s.jobs.some(j=>j.id===job.id)||!job.sample||job.status!=='complete'||!Number.isFinite(job.completed_at)||job.completed_at>s.settings.now||!Array.isArray(job.attempts)||!job.attempts.length)throw new DomainError('Invalid sample job.');
+      find(s.rooms,job.room_id,'Room');find(s.workers,job.worker_id,'Worker');
+      if(!Number.isFinite(job.requested_at)||!Number.isFinite(job.first_ready_at)||job.requested_at>job.first_ready_at||job.first_ready_at>job.first_started_at||job.first_started_at>job.completed_at||job.attempts.some(a=>!Number.isFinite(a.started_at)||!Number.isFinite(a.ended_at)||a.started_at>a.ended_at||a.ended_at>job.completed_at))throw new DomainError('Invalid sample timeline.');
+      jobs.set(job.id,job);
+    }
+    const ids=new Set([...s.reports,...s.delays].map(r=>r.id));
+    for(const[type,items,prefix]of [['reports',history.reports,'AR'],['delays',history.delays,'AD']])for(const item of items){
+      const job=jobs.get(item.job_id),unit=job&&find(s.rooms,job.room_id,'Room').unit;
+      if(!job||!item.sample||!new RegExp('^'+prefix+'\\d+$').test(item.id)||ids.has(item.id)||item.room_id!==job.room_id||item.unit!==unit||!Number.isFinite(item.at)||item.at>s.settings.now)throw new DomainError('Invalid sample feedback.');
+      content(item.description,1200,true);if(type==='delays')content(item.reason,600,true);ids.add(item.id);
+    }
+    if(history.events.some(e=>!jobs.has(e.job_id)||!Number.isFinite(e.at)||e.at>s.settings.now))throw new DomainError('Invalid sample event.');
+    s.analytics_history={jobs:clone(history.jobs),events:clone(history.events)};
+    for(const[type,items]of [['reports',history.reports],['delays',history.delays]])for(const item of items){const guessed=topic({...item,category:'other'});s[type].push({...clone(item),origin:'statistics',category:guessed==='stethoscope'?'equipment':guessed,status:'open',reviewed_at:null,resolved_at:null});}
+    s.settings.sample_statistics_loaded=true;
+    event(s,'example','Sample statistics loaded',null,'EVS Admin',{}, {sample:true,details:{count:history.jobs.length}});
+  }
   function performance(s,unit=null,timeframe='all'){
     timeframeStart(s.settings.now,timeframe);
     const done=[...s.jobs,...s.performance_samples].filter(j=>j.status==='complete'&&inTimeframe(j.completed_at,s.settings.now,timeframe)&&(!unit||find(s.rooms,j.room_id,'Room').unit===unit));
@@ -298,6 +327,7 @@
         const at=now-hours*60*MINUTE,remaining=kind==='remaining';
         recordDelay(s,{room_id,worker_id,before:remaining?at+before*MINUTE:before,after:remaining?at+minutes*MINUTE:minutes,minutes,at_least,reason,kind},{sample:true,at});
       }s.settings.sample_delays_loaded=true;
+    }else if(action==='sample-statistics'){loadStatistics(s,data.history);
     }else if(action==='sample-performance'){loadPerformanceSamples(s);
     }else if(action==='summarize-feedback'){
       const summary=buildFeedbackSummary(s,data.filters);if(!summary.item_ids.length)throw new DomainError(`There are no displayed ${summary.type} to summarize.`);
@@ -336,8 +366,8 @@
         if(s.jobs.some(k=>k.worker_id===user&&k.status==='cleaning'))throw new DomainError('Confirm the previous cleaning before starting another.');
         if(j.status==='queued')assign(s,j,user,'start');const finish=now+expectedMinutes(j)*MINUTE;
         for(const n of unreadAssignments(s))if(n.job_id===j.id)n.seen_at=now;
-        Object.assign(j,{status:'cleaning',started_at:now,forecast_finish:finish,forecast_at_least:j.expected_at_least,initial_estimated_finish:finish,instructions_at_start:instructions(s,j)});j.first_started_at??=now;
-        j.attempts.push({started_at:now,worker_id:user,initial_estimated_finish:finish,last_estimated_finish:finish,initial_at_least:j.expected_at_least,last_at_least:j.expected_at_least,instructions:j.instructions_at_start,ppe:[...j.ppe],ended_at:null,outcome:null});find(s.workers,user,'Worker').unit=room.unit;
+        Object.assign(j,{status:'cleaning',started_at:now,forecast_finish:finish,forecast_at_least:j.expected_at_least,initial_estimated_finish:finish,instructions_at_start:instructions(s,j)});j.first_started_at??=now;j.first_ready_at??=Math.max(j.requested_at,j.available_from);
+        j.attempts.push({started_at:now,ready_at:Math.max(j.requested_at,j.available_from),worker_id:user,initial_estimated_finish:finish,last_estimated_finish:finish,initial_at_least:j.expected_at_least,last_at_least:j.expected_at_least,instructions:j.instructions_at_start,ppe:[...j.ppe],ended_at:null,outcome:null});find(s.workers,user,'Worker').unit=room.unit;
         event(s,'start',`Started Room ${room.id}`,j.id,workerName(s),{status:{before:'requested',after:'cleaning'}},{details:{initial_estimated_finish:finish,expected_minutes:expectedMinutes(j),instructions_at_start:j.instructions_at_start,ppe:[...j.ppe]}});
       }else if(action==='estimate'){
         if(!ACTIVE.has(j.status))throw new DomainError('This request is already closed.');if(j.status!=='queued')requireOwner(j,user);
@@ -363,12 +393,12 @@
       }else completeJob(s,j,data);
     }else throw new DomainError('Unknown action.');return schedule(s);
   }
-  function transact(s,action,data={},at=Date.now()){if(!data||typeof data!=='object'||Array.isArray(data))throw new DomainError('Supply action fields as an object.');if(action==='reset')return newState(at);return applyAction(clock(clone(s),at),action,data);}
+  function transact(s,action,data={},at=Date.now()){if(!data||typeof data!=='object'||Array.isArray(data))throw new DomainError('Supply action fields as an object.');if(action==='reset')return newState(at);return captureForecasts(applyAction(clock(clone(s),at),action,data),action);}
   function snapshot(s,at=Date.now()){
     const r=schedule(clock(clone(s),at));r.classes=clone(CLASSES);r.ppe_options=[...PPE];r.categories=clone(CATEGORIES);r.events.reverse();r.reports.sort((a,b)=>b.at-a.at||compare(b.id,a.id));
     r.metrics={requested:r.rooms.filter(v=>v.status==='requested').length,cleaning:r.rooms.filter(v=>v.status==='cleaning').length,cleaned:r.rooms.filter(v=>v.status==='cleaned').length};return r;
   }
-  function exportData(s){return {version:'0.24',exported_at:new Date(s.settings.now).toISOString(),session_only:true,settings:clone(s.settings),jobs:clone(s.jobs),reports:clone(s.reports),delays:clone(s.delays),recommendations:clone(s.recommendations),feedback_summaries:clone(s.feedback_summaries),notifications:clone(s.notifications),workers:clone(s.workers),nurses:clone(s.nurses),performance_samples:clone(s.performance_samples),events:clone(s.events)};}
+  function exportData(s){return {version:'0.29',exported_at:new Date(s.settings.now).toISOString(),session_only:true,settings:clone(s.settings),jobs:clone(s.jobs),reports:clone(s.reports),delays:clone(s.delays),recommendations:clone(s.recommendations),feedback_summaries:clone(s.feedback_summaries),notifications:clone(s.notifications),workers:clone(s.workers),nurses:clone(s.nurses),performance_samples:clone(s.performance_samples),analytics_history:clone(s.analytics_history),events:clone(s.events)};}
   return Object.freeze({USER_WORKER_ID,NURSE_ID,MINUTE,DAY,FLOOR_MAX,TIMEFRAMES:clone(TIMEFRAMES),CLASSES:clone(CLASSES),PPE:[...PPE],CATEGORIES:clone(CATEGORIES),DomainError,newState,schedule,transact,snapshot,
     requestedTasks,taskOrder,myRequests,nurseRooms,nurseName,unreadCompletions,roomStatus,sortedRooms,travelMinutes,floorInstructions,instructions,startIssue,expectedMinutes,workerName,availableWorkers,unreadAssignments,mostAvailableWorker,timeframeStart,inTimeframe,feedbackItems,filteredFeedback,filteredReports,buildFeedbackSummary,summaryGroupItems,buildRecommendation,performance,exportData});
 });

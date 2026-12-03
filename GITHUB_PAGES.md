@@ -4,7 +4,7 @@ This is a static site. GitHub hosts the files and runs no code on your computer.
 
 ## 1. Unzip the download
 
-Extract `evsync-v0.24-static.zip`. Open the extracted `evsync-static` folder.
+Extract `evsync-v0.29-static.zip`. Open the extracted `evsync-static` folder.
 
 You can keep using the app locally by opening `index.html`, or by running `python3 server.py` in that folder and visiting http://localhost:8000. The optional local server binds only to 127.0.0.1. You do not need to run it for GitHub Pages.
 
@@ -29,6 +29,7 @@ The app needs these files at the root:
 | `style.css` | Phone and desktop appearance; original colours |
 | `bold.css` | Bold colour scheme |
 | `domain.js` | Demo state and business rules |
+| `analytics.js` | Analytics calculations and sample history |
 | `app.js` | Screens and actions |
 | `.nojekyll` | Tells GitHub to serve the static files directly |
 
